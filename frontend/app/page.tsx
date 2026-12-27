@@ -9,6 +9,7 @@ type Team = { id: string; name: string; short_name: string | null; created_at: s
 type Player = { id: string; name: string; team_id: string | null; position: string | null; shirt_number: number | null; created_at: string };
 type Capabilities = { video_upload: boolean; private_storage: boolean; computer_vision_worker: boolean; player_tracking: string; ball_tracking: string; event_detection: string; note: string };
 type Playback = { url: string; expires_in: number };
+type VideoAnalysis = { match_id: string; status: string; stage: string; metadata: null | { filename: string; duration_seconds: number; duration_label: string; width: number; height: number; frame_rate: string; video_codec: string; audio_present: boolean; container: string; file_size_bytes: number }; frames: {url:string}[]; error: string | null };
 
 const API = (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/$/, "");
 const navItems: { label: Section; icon: typeof LayoutDashboard }[] = [
@@ -24,7 +25,7 @@ export default function Home() {
   const [matches, setMatches] = useState<Match[]>([]);
   const [selectedMatch, setSelectedMatch] = useState<Match | null>(null);
   const [playbackUrl, setPlaybackUrl] = useState("");
-  const [playbackLoading, setPlaybackLoading] = useState(false);
+  const [playbackLoading, setPlaybackLoading] = useState(false);\n  const [videoAnalysis, setVideoAnalysis] = useState<VideoAnalysis | null>(null);\n  const [analysisStarting, setAnalysisStarting] = useState(false);
   const [teams, setTeams] = useState<Team[]>([]);
   const [players, setPlayers] = useState<Player[]>([]);
   const [capabilities, setCapabilities] = useState<Capabilities | null>(null);
@@ -70,13 +71,31 @@ export default function Home() {
   useEffect(() => { refreshAll(); }, []);
 
   async function openMatchReview(match: Match) {
-    setSelectedMatch(match); setPlaybackUrl(""); setPlaybackLoading(true); setError(""); setNotice("");
+    setSelectedMatch(match); setPlaybackUrl(""); setVideoAnalysis(null); setPlaybackLoading(true); setError(""); setNotice("");
     try {
       const playback = await api(`/api/matches/${encodeURIComponent(match.id)}/playback`) as Playback;
       setPlaybackUrl(playback.url);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not open this match.");
     } finally { setPlaybackLoading(false); }
+  }
+
+  useEffect(() => {
+    if (!selectedMatch || !videoAnalysis || !["queued", "processing"].includes(videoAnalysis.status)) return;
+    const timer = window.setTimeout(async () => {
+      try { const latest = await api(`/api/matches/${encodeURIComponent(selectedMatch.id)}/analysis`) as VideoAnalysis; setVideoAnalysis(latest); }
+      catch (err) { setError(err instanceof Error ? err.message : "Could not refresh video inspection."); }
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [selectedMatch, videoAnalysis]);
+  async function startVideoInspection() {
+    if (!selectedMatch) return;
+    setAnalysisStarting(true); setError("");
+    try {
+      await api(`/api/matches/${encodeURIComponent(selectedMatch.id)}/analysis/process`, { method: "POST" });
+      setVideoAnalysis({ match_id: selectedMatch.id, status: "queued", stage: "queued", metadata: null, frames: [], error: null });
+    } catch (err) { setError(err instanceof Error ? err.message : "Could not start video inspection."); }
+    finally { setAnalysisStarting(false); }
   }
 
   async function submitMatch(e: FormEvent) {
@@ -152,6 +171,21 @@ export default function Home() {
             </div>
             {playbackLoading ? <div className="muted" style={{ padding: 24, textAlign: "center" }}><Loader2 size={18} /> Preparing secure playback…</div> : playbackUrl ? <video key={playbackUrl} src={playbackUrl} controls playsInline preload="metadata" style={{ width: "100%", maxHeight: "70vh", background: "#050706", borderRadius: 10 }} /> : <div className="muted" style={{ fontSize: 12 }}>Playback could not be prepared. Try opening the match again.</div>}
             <div className="muted" style={{ fontSize: 11, marginTop: 9 }}>Secure playback link expires after one hour. Reopen the match to generate a fresh link.</div>
+            <div style={{borderTop:"1px solid #252c27",marginTop:16,paddingTop:15}}>
+              <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:12,flexWrap:"wrap"}}>
+                <div><b style={{fontSize:14}}>VIDEO INSPECTION</b><div className="muted" style={{fontSize:11,marginTop:4}}>Reads the real file metadata and extracts three preview frames.</div></div>
+                <button type="button" disabled={analysisStarting || videoAnalysis?.status==="processing" || videoAnalysis?.status==="queued"} onClick={startVideoInspection} style={{...button,opacity:analysisStarting?0.65:1}}>{analysisStarting?"Starting…":videoAnalysis?.status==="processing"||videoAnalysis?.status==="queued"?"Inspecting…":videoAnalysis?.status==="completed"?"Run again":"Inspect video"}</button>
+              </div>
+              {videoAnalysis && <div style={{marginTop:12}}>
+                <div style={{fontSize:12,color:videoAnalysis.status==="failed"?"#ffb4a9":"#b7f36b"}}>{videoAnalysis.status.toUpperCase()} · {videoAnalysis.stage.replaceAll("_"," ")}</div>
+                {videoAnalysis.error && <div style={{fontSize:12,color:"#ffb4a9",marginTop:7}}>{videoAnalysis.error}</div>}
+                {videoAnalysis.metadata && <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(120px,1fr))",gap:8,marginTop:12}}>
+                  {[["Duration",videoAnalysis.metadata.duration_label],["Resolution",videoAnalysis.metadata.width+" × "+videoAnalysis.metadata.height],["Frame rate",videoAnalysis.metadata.frame_rate],["Video codec",videoAnalysis.metadata.video_codec],["Audio",videoAnalysis.metadata.audio_present?"Present":"None"],["File size",(videoAnalysis.metadata.file_size_bytes/1048576).toFixed(1)+" MB"]].map(([label,value])=><div key={label} style={{background:"#0b0f0c",border:"1px solid #252c27",borderRadius:8,padding:10}}><div className="muted" style={{fontSize:10}}>{label}</div><b style={{fontSize:13}}>{value}</b></div>)}
+                </div>}
+                {videoAnalysis.frames.length>0 && <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(140px,1fr))",gap:9,marginTop:12}}>{videoAnalysis.frames.map((frame,i)=><img key={i} src={frame.url} alt={"Extracted match frame "+(i+1)} style={{width:"100%",borderRadius:8,border:"1px solid #303a32"}} />)}</div>}
+                <div className="muted" style={{fontSize:11,marginTop:10}}>This is genuine file inspection only. It does not yet identify players, follow the ball, detect passes or calculate player speeds.</div>
+              </div>}
+            </div>
           </div>}
           <div style={panel}><h2 style={{ fontSize: 17, margin: "0 0 16px" }}>Match library</h2>{matches.length === 0 ? <Empty icon={Film} title="No matches yet" detail="Your uploaded fixtures will appear here." /> : matches.map(m => <div key={m.id} style={{ borderTop: "1px solid #252c27", padding: "15px 0", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}><div><b>{m.home_team} vs {m.away_team}</b><div className="muted" style={{ fontSize: 12, marginTop: 5 }}>{m.title} · {new Date(m.created_at).toLocaleDateString()}</div><span className="accent" style={{ fontSize: 11 }}>{m.status.toUpperCase()}</span></div><button type="button" onClick={() => openMatchReview(m)} style={{ ...button, whiteSpace: "nowrap" }}>Review match</button></div>)}</div>
         </div>

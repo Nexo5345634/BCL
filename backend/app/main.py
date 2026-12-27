@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+import json
 import os
+import shutil
+import subprocess
+import tempfile
 import uuid
 from datetime import datetime
 from typing import Optional
 
 import boto3
 from botocore.config import Config
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from sqlalchemy import create_engine, text
@@ -64,6 +68,20 @@ def ensure_schema():
                 created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
             )
         """))
+        conn.execute(text("""
+            CREATE TABLE IF NOT EXISTS match_analysis_jobs (
+                id UUID PRIMARY KEY,
+                match_id UUID NOT NULL UNIQUE REFERENCES matches(id) ON DELETE CASCADE,
+                status TEXT NOT NULL DEFAULT 'queued',
+                stage TEXT NOT NULL DEFAULT 'queued',
+                metadata JSONB,
+                frame_keys JSONB NOT NULL DEFAULT '[]'::jsonb,
+                error TEXT,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """))
+
         conn.execute(text("""
             CREATE TABLE IF NOT EXISTS teams (
                 id UUID PRIMARY KEY,
@@ -374,14 +392,149 @@ def create_var_incident(item: VarIncidentCreate):
     return dict(row)
 
 
+
+def update_analysis_job(match_id: str, status: str, stage: str, metadata=None, frame_keys=None, error=None):
+    with engine.begin() as conn:
+        conn.execute(text("""
+            UPDATE match_analysis_jobs
+            SET status = :status, stage = :stage,
+                metadata = COALESCE(CAST(:metadata AS jsonb), metadata),
+                frame_keys = COALESCE(CAST(:frame_keys AS jsonb), frame_keys),
+                error = :error, updated_at = NOW()
+            WHERE match_id = :match_id
+        """), {
+            "match_id": match_id, "status": status, "stage": stage,
+            "metadata": json.dumps(metadata) if metadata is not None else None,
+            "frame_keys": json.dumps(frame_keys) if frame_keys is not None else None,
+            "error": error,
+        })
+
+
+def inspect_match_video(match_id: str):
+    """Extract real file metadata and representative frames; this is not CV tracking."""
+    workdir = tempfile.mkdtemp(prefix="bcl-analysis-")
+    try:
+        update_analysis_job(match_id, "processing", "downloading")
+        with engine.connect() as conn:
+            match = conn.execute(text("""
+                SELECT video_key, original_filename FROM matches WHERE id = :id
+            """), {"id": match_id}).mappings().first()
+        if not match:
+            raise RuntimeError("Match record no longer exists.")
+        client, bucket = storage_client()
+        source_path = os.path.join(workdir, "source-video")
+        client.download_file(bucket, match["video_key"], source_path)
+
+        update_analysis_job(match_id, "processing", "reading_video_metadata")
+        probe = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_format", "-show_streams", "-of", "json", source_path],
+            check=True, capture_output=True, text=True, timeout=180,
+        )
+        raw = json.loads(probe.stdout)
+        video_stream = next((s for s in raw.get("streams", []) if s.get("codec_type") == "video"), None)
+        if not video_stream:
+            raise RuntimeError("No video stream was found in this file.")
+        duration = float(raw.get("format", {}).get("duration") or 0)
+        metadata = {
+            "filename": match["original_filename"],
+            "duration_seconds": round(duration, 3),
+            "duration_label": f"{int(duration // 60)}:{int(duration % 60):02d}",
+            "width": int(video_stream.get("width") or 0),
+            "height": int(video_stream.get("height") or 0),
+            "frame_rate": video_stream.get("avg_frame_rate") or video_stream.get("r_frame_rate"),
+            "video_codec": video_stream.get("codec_name"),
+            "audio_present": any(s.get("codec_type") == "audio" for s in raw.get("streams", [])),
+            "container": raw.get("format", {}).get("format_name"),
+            "file_size_bytes": int(raw.get("format", {}).get("size") or os.path.getsize(source_path)),
+        }
+        update_analysis_job(match_id, "processing", "extracting_keyframes", metadata=metadata)
+        frame_keys = []
+        timestamps = sorted(set([0.0, round(duration * 0.5, 3), max(0.0, duration - 1.0)]))
+        for index, timestamp in enumerate(timestamps):
+            if duration and timestamp >= duration:
+                continue
+            frame_path = os.path.join(workdir, f"frame-{index}.jpg")
+            subprocess.run(
+                ["ffmpeg", "-hide_banner", "-loglevel", "error", "-ss", str(timestamp),
+                 "-i", source_path, "-frames:v", "1", "-q:v", "3", "-y", frame_path],
+                check=True, capture_output=True, timeout=120,
+            )
+            if os.path.exists(frame_path) and os.path.getsize(frame_path) > 0:
+                key = f"analysis/{match_id}/frames/frame-{index}.jpg"
+                client.upload_file(frame_path, bucket, key, ExtraArgs={"ContentType": "image/jpeg"})
+                frame_keys.append(key)
+        update_analysis_job(match_id, "completed", "video_inspection_complete",
+                            metadata=metadata, frame_keys=frame_keys)
+    except Exception as exc:
+        update_analysis_job(match_id, "failed", "failed", error=str(exc)[:1000])
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+
+
+@app.post("/api/matches/{match_id}/analysis/process", status_code=202)
+def start_match_analysis(match_id: str, background_tasks: BackgroundTasks):
+    require_database()
+    try:
+        match_uuid = str(uuid.UUID(match_id))
+    except ValueError as exc:
+        raise HTTPException(422, "Invalid match ID.") from exc
+    with engine.begin() as conn:
+        exists = conn.execute(text("SELECT 1 FROM matches WHERE id = :id"), {"id": match_uuid}).first()
+        if not exists:
+            raise HTTPException(404, "Match not found.")
+        current = conn.execute(text("""
+            SELECT status FROM match_analysis_jobs WHERE match_id = :id
+        """), {"id": match_uuid}).first()
+        if current and current[0] == "processing":
+            raise HTTPException(409, "This match is already being inspected.")
+        conn.execute(text("""
+            INSERT INTO match_analysis_jobs (id, match_id, status, stage, error, metadata, frame_keys)
+            VALUES (:id, :match_id, 'queued', 'queued', NULL, NULL, '[]'::jsonb)
+            ON CONFLICT (match_id) DO UPDATE SET
+                status = 'queued', stage = 'queued', error = NULL,
+                metadata = NULL, frame_keys = '[]'::jsonb, updated_at = NOW()
+        """), {"id": str(uuid.uuid4()), "match_id": match_uuid})
+    background_tasks.add_task(inspect_match_video, match_uuid)
+    return {"match_id": match_uuid, "status": "queued",
+            "message": "Video inspection queued. This extracts technical metadata and preview frames only; it does not track players or the ball."}
+
+
+@app.get("/api/matches/{match_id}/analysis")
+def get_match_analysis(match_id: str):
+    require_database()
+    try:
+        match_uuid = str(uuid.UUID(match_id))
+    except ValueError as exc:
+        raise HTTPException(422, "Invalid match ID.") from exc
+    with engine.connect() as conn:
+        row = conn.execute(text("""
+            SELECT status, stage, metadata, frame_keys, error, created_at, updated_at
+            FROM match_analysis_jobs WHERE match_id = :id
+        """), {"id": match_uuid}).mappings().first()
+    if not row:
+        return {"match_id": match_uuid, "status": "not_started", "stage": "not_started",
+                "metadata": None, "frames": [], "error": None}
+    frame_urls = []
+    if row["frame_keys"]:
+        client, bucket = storage_client()
+        for key in row["frame_keys"]:
+            frame_urls.append({"url": client.generate_presigned_url(
+                "get_object", Params={"Bucket": bucket, "Key": key}, ExpiresIn=3600
+            )})
+    return {"match_id": match_uuid, "status": row["status"], "stage": row["stage"],
+            "metadata": row["metadata"], "frames": frame_urls, "error": row["error"],
+            "created_at": row["created_at"], "updated_at": row["updated_at"]}
+
+
 @app.get("/api/analysis/capabilities")
 def analysis_capabilities():
     return {
         "video_upload": True,
         "private_storage": bool(all(os.getenv(k) for k in ("S3_ENDPOINT_URL", "S3_BUCKET", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY"))),
+        "video_inspection": shutil.which("ffprobe") is not None and shutil.which("ffmpeg") is not None,
         "computer_vision_worker": False,
         "player_tracking": "not_available",
         "ball_tracking": "not_available",
         "event_detection": "not_available",
-        "note": "Tracking and match statistics are not reported until a validated computer-vision worker is connected."
+        "note": "Video metadata and preview-frame extraction are available. Player/ball tracking and match statistics remain unavailable until a validated computer-vision worker is connected."
     }
