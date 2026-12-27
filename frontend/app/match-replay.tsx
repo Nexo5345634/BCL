@@ -51,6 +51,7 @@ export default function MatchReplay({ matchId, playbackUrl, homeTeam, awayTeam }
   const engineRef = useRef<{renderer:THREE.WebGLRenderer;scene:THREE.Scene;camera:THREE.PerspectiveCamera;controls:OrbitControls;players:Map<number,THREE.Group>;ball:THREE.Mesh;trail:THREE.Line;raf:number}|null>(null);
   const trackingRef = useRef<Tracking|null>(null);
   const [tracking,setTracking] = useState<Tracking|null>(null);
+  const [refreshToken,setRefreshToken] = useState(0);
   const [error,setError] = useState("");
   const [time,setTime] = useState(0);
   const [duration,setDuration] = useState(0);
@@ -74,7 +75,7 @@ export default function MatchReplay({ matchId, playbackUrl, homeTeam, awayTeam }
     ]).then(([data,items])=>{if(!alive)return;setTracking(data);setDuration(data.video_duration_seconds||0);setIncidents(items);})
       .catch(e=>{if(alive)setError(e instanceof Error?e.message:"Could not load this match's tracking.");});
     return()=>{alive=false;};
-  },[matchId]);
+  },[matchId,refreshToken]);
 
   useEffect(()=>{
     const host=mountRef.current; if(!host)return;
@@ -97,7 +98,7 @@ export default function MatchReplay({ matchId, playbackUrl, homeTeam, awayTeam }
     for(const side of [-1,1])for(let tier=0;tier<4;tier++){const stand=new THREE.Mesh(new THREE.BoxGeometry(17,2.2,120),new THREE.MeshStandardMaterial({color:tier%2?"#30363a":"#252b2f",roughness:.9}));stand.position.set(side*(43+tier*4),2+tier*2.3,0);scene.add(stand);}
     for(const x of [-1,1])for(const z of [-1,1]){const pole=new THREE.Mesh(new THREE.CylinderGeometry(.18,.25,25,8),new THREE.MeshStandardMaterial({color:"#5b6265",metalness:.4,roughness:.6}));pole.position.set(x*54,12.5,z*65);scene.add(pole);const lamp=new THREE.PointLight("#e9f0f5",28,65,2);lamp.position.set(x*54,25,z*65);scene.add(lamp);}
     const players=new Map<number,THREE.Group>();
-    const ball=new THREE.Mesh(new THREE.SphereGeometry(.82,24,18),new THREE.MeshStandardMaterial({color:"#f4f5f3",roughness:.28,metalness:.04}));ball.castShadow=true;scene.add(ball);
+    const ball=new THREE.Mesh(new THREE.SphereGeometry(.82,24,18),new THREE.MeshStandardMaterial({color:"#f4f5f3",roughness:.28,metalness:.04,transparent:true,opacity:1}));ball.castShadow=true;scene.add(ball);
     const seamMat=new THREE.MeshBasicMaterial({color:"#6c7376"});for(let i=0;i<3;i++){const seam=new THREE.Mesh(new THREE.TorusGeometry(.83,.018,5,32),seamMat);seam.rotation.set(i*.9,i*1.2,0);ball.add(seam);}
     const trail=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:"#f5f7f3",transparent:true,opacity:.9}));scene.add(trail);
     const resize=()=>{if(!host.isConnected)return;camera.aspect=host.clientWidth/Math.max(1,host.clientHeight);camera.updateProjectionMatrix();renderer.setSize(host.clientWidth,host.clientHeight);};
@@ -105,7 +106,7 @@ export default function MatchReplay({ matchId, playbackUrl, homeTeam, awayTeam }
     const animate=()=>{const raf=requestAnimationFrame(animate);controls.update();renderer.render(scene,camera);engineRef.current!.raf=raf;};
     const initialRaf=requestAnimationFrame(animate);
     engineRef.current={renderer,scene,camera,controls,players,ball,trail,raf:initialRaf};
-    return()=>{cancelAnimationFrame(engineRef.current?.raf||initialRaf);observer.disconnect();controls.dispose();renderer.dispose();host.removeChild(renderer.domElement);scene.traverse(o=>{if(o instanceof THREE.Mesh){o.geometry.dispose();const mats=Array.isArray(o.material)?o.material:[o.material];mats.forEach(m=>{if("map" in m && m.map)m.map.dispose();m.dispose();});}});engineRef.current=null;};
+    return()=>{cancelAnimationFrame(engineRef.current?.raf||initialRaf);observer.disconnect();controls.dispose();renderer.dispose();host.removeChild(renderer.domElement);scene.traverse(o=>{if(o instanceof THREE.Mesh){o.geometry.dispose();const mats=Array.isArray(o.material)?o.material:[o.material];mats.forEach(m=>{m.dispose();});}});engineRef.current=null;};
   },[matchId]);
 
   useEffect(()=>{
@@ -135,8 +136,9 @@ export default function MatchReplay({ matchId, playbackUrl, homeTeam, awayTeam }
     });
     engine.players.forEach((model,id)=>{model.visible=visible.has(id);});
     const found=current.detections.find(d=>d.class==="ball");
-    if(found){engine.ball.visible=true;engine.ball.position.set((found.center[0]/Math.max(1,current.width)-.5)*66,.86,(found.center[1]/Math.max(1,current.height)-.5)*104);engine.ball.rotation.set(time*2.2,time*3.1,time*1.6);}
-    else engine.ball.visible=false;
+    const ballMaterial=engine.ball.material as THREE.MeshStandardMaterial;
+    if(found){engine.ball.visible=true;ballMaterial.opacity=1;engine.ball.position.set((found.center[0]/Math.max(1,current.width)-.5)*66,.86,(found.center[1]/Math.max(1,current.height)-.5)*104);engine.ball.rotation.set(time*2.2,time*3.1,time*1.6);}
+    else {engine.ball.visible=true;ballMaterial.opacity=.22;engine.ball.position.set(0,.86,0);}
     if(ballTrail){const points=frames.slice(0,index+1).flatMap(f=>f.detections.filter(d=>d.class==="ball").map(d=>new THREE.Vector3((d.center[0]/Math.max(1,f.width)-.5)*66,.88,(d.center[1]/Math.max(1,f.height)-.5)*104))).slice(-90);engine.trail.visible=points.length>1;if(points.length>1){engine.trail.geometry.dispose();engine.trail.geometry=new THREE.BufferGeometry().setFromPoints(points);}}
     else engine.trail.visible=false;
   },[tracking,time,ballTrail]);
@@ -151,13 +153,13 @@ export default function MatchReplay({ matchId, playbackUrl, homeTeam, awayTeam }
   return <div style={{display:"grid",gap:13,marginTop:16}}>
     <div style={{...panel,display:"flex",justifyContent:"space-between",gap:12,alignItems:"center",flexWrap:"wrap"}}>
       <div><div style={{fontSize:10,letterSpacing:1.8,color:"#b7f36b"}}>MATCH-LINKED REPLAY</div><b style={{fontSize:16}}>{homeTeam} vs {awayTeam} · 3D Reconstruction</b><div style={{fontSize:11,color:"#929b94",marginTop:4}}>Same match ID, original uploaded footage and video timestamp.</div></div>
-      <span style={{fontSize:10,color:tracking?"#b7f36b":"#e3ad71"}}>{tracking?"TRACKING DATA LOADED":"WAITING FOR TRACKING"}</span>
+      <div style={{display:"flex",gap:8,alignItems:"center"}}><span style={{fontSize:10,color:tracking?"#b7f36b":"#e3ad71"}}>{tracking?"TRACKING DATA LOADED":"WAITING FOR TRACKING"}</span><button style={button} onClick={()=>setRefreshToken(v=>v+1)}>Refresh 3D data</button></div>
     </div>
     {error&&<div role="alert" style={{...panel,color:"#ffb4a9"}}>{error}</div>}
     <div style={{display:"grid",gridTemplateColumns:"minmax(0,1.2fr) minmax(0,1fr)",gap:12,alignItems:"start"}}>
       <div style={panel}>
         <div style={{display:"flex",justifyContent:"space-between",gap:8,flexWrap:"wrap",alignItems:"center",marginBottom:9}}><b style={{fontSize:12}}>ORIGINAL MATCH VIDEO</b><span style={{fontSize:10,color:"#929b94"}}>Source footage</span></div>
-        <video ref={videoRef} key={playbackUrl} src={playbackUrl} controls playsInline preload="metadata" onLoadedMetadata={e=>{setDuration(e.currentTarget.duration||duration);}} onPlay={()=>setPlaying(true)} onPause={()=>setPlaying(false)} onSeeked={e=>setTime(e.currentTarget.currentTime)} style={{width:"100%",aspectRatio:"16/9",background:"#000",borderRadius:9,display:"block"}}/>
+        <video ref={videoRef} key={playbackUrl} src={playbackUrl} controls playsInline preload="metadata" onLoadedMetadata={e=>{setDuration(e.currentTarget.duration||duration);}} onPlay={()=>setPlaying(true)} onPause={()=>setPlaying(false)} onSeeked={e=>setTime(e.currentTarget.currentTime)} onTimeUpdate={e=>{if(!playing)setTime(e.currentTarget.currentTime);}} style={{width:"100%",aspectRatio:"16/9",background:"#000",borderRadius:9,display:"block"}}/>
       </div>
       <div style={panel}>
         <div style={{display:"flex",justifyContent:"space-between",gap:8,alignItems:"center",flexWrap:"wrap",marginBottom:9}}><b style={{fontSize:12}}>ANIMATED 3D REPLAY</b><span style={{fontSize:10,color:"#929b94"}}>Synchronized view</span></div>
@@ -170,7 +172,7 @@ export default function MatchReplay({ matchId, playbackUrl, homeTeam, awayTeam }
     </div>
     {tracking&&<div style={{...panel,display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(130px,1fr))",gap:10}}>
       {[["Visual player detections",tracking.player_detection_count],["Ball detections",tracking.ball_detection_count],["Frames analysed",tracking.frames_analysed],["Sample interval",(tracking.sample_interval_seconds||0)+"s"]].map(([k,v])=><div key={String(k)}><div style={{fontSize:10,color:"#929b94"}}>{k}</div><b style={{fontSize:20}}>{v}</b></div>)}
-      <div style={{gridColumn:"1/-1",fontSize:10,color:"#929b94"}}>Character positions and facing are estimated from anonymous image-space tracks. Limb cycles are animated for visualisation; they are not motion-captured actions. {tracking.ball_detection_count===0?"No ball detections exist for this match, so the 3D ball cannot follow the footage yet.": "The ball position and trail use detected ball coordinates."} {tracking.frames_truncated?"Tracking reached its configured frame limit.":""}</div>
+      <div style={{gridColumn:"1/-1",fontSize:10,color:"#929b94"}}>Character positions and facing are estimated from anonymous image-space tracks. Limb cycles are animated for visualisation; they are not motion-captured actions. {tracking.ball_detection_count===0?"No ball detections exist for this match. A faint centre-field ball is only a placeholder, not a detected position.": "The ball position and trail use detected ball coordinates."} {tracking.frames_truncated?"Tracking reached its configured frame limit.":""}</div>
     </div>}
     <div style={panel}>
       <div style={{display:"flex",justifyContent:"space-between",gap:10,alignItems:"center",flexWrap:"wrap"}}><div><b style={{fontSize:13,color:"#b7f36b"}}>VAR REVIEW · THIS MATCH ONLY</b><div style={{fontSize:11,color:"#929b94",marginTop:4}}>The review is saved with this match ID and the current synchronized video timestamp.</div></div><button style={button} onClick={()=>setVarOpen(v=>!v)}>{varOpen?"Close VAR":"Open VAR review"}</button></div>
