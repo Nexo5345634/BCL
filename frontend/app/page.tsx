@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useState } from "react";
 import TrackingStudio from "./tracking-studio";
+import MatchReplay from "./match-replay";
 import { Activity, AlertTriangle, BarChart3, CalendarDays, Camera, Film, LayoutDashboard, Loader2, RefreshCw, ShieldCheck, UploadCloud, Users, UserRound, Video } from "lucide-react";
 
 type Section = "Overview" | "Matches" | "Teams" | "Players" | "Analysis";
@@ -176,8 +177,8 @@ export default function Home() {
               <div><h2 style={{ fontSize: 17, margin: 0 }}>Match review</h2><div className="muted" style={{ fontSize: 12, marginTop: 4 }}>{selectedMatch.home_team} vs {selectedMatch.away_team} · {selectedMatch.title}</div></div>
               <button type="button" onClick={() => { setSelectedMatch(null); setPlaybackUrl(""); }} style={{ ...button, background: "#252c27", color: "#e4e9e4" }}>Close</button>
             </div>
-            {playbackLoading ? <div className="muted" style={{ padding: 24, textAlign: "center" }}><Loader2 size={18} /> Preparing secure playback…</div> : playbackUrl ? <video key={playbackUrl} src={playbackUrl} controls playsInline preload="metadata" style={{ width: "100%", maxHeight: "70vh", background: "#050706", borderRadius: 10 }} /> : <div className="muted" style={{ fontSize: 12 }}>Playback could not be prepared. Try opening the match again.</div>}
-            <div className="muted" style={{ fontSize: 11, marginTop: 9 }}>Secure playback link expires after one hour. Reopen the match to generate a fresh link.</div>
+            {playbackLoading ? <div className="muted" style={{ padding: 24, textAlign: "center" }}><Loader2 size={18} /> Preparing this match video and replay…</div> : playbackUrl ? <MatchReplay matchId={selectedMatch.id} playbackUrl={playbackUrl} homeTeam={selectedMatch.home_team} awayTeam={selectedMatch.away_team} /> : <div className="muted" style={{ fontSize: 12 }}>Playback could not be prepared. Try opening the match again.</div>}
+            <div className="muted" style={{ fontSize: 11, marginTop: 9 }}>The original footage, 3D replay and VAR log are loaded using this same match ID.</div>
             <div style={{borderTop:"1px solid #252c27",marginTop:16,paddingTop:15}}>
               <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:12,flexWrap:"wrap"}}>
                 <div><b style={{fontSize:14}}>AI VIDEO TRACKING</b><div className="muted" style={{fontSize:11,marginTop:4}}>Detects players and the ball in sampled frames and assigns visual tracking IDs.</div></div>
