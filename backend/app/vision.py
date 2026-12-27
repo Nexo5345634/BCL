@@ -1,181 +1,146 @@
-"""Lightweight YOLOv8 ONNX detection and frame-to-frame association for football footage.
+"""Roblox-friendly visual detection and lightweight tracking.
 
-COCO classes used: person (0), sports ball (32). Coordinates are image-space pixels,
-not calibrated pitch coordinates. IDs are short-lived visual tracks, not player identities.
+COCO YOLO is retained as one signal, but Roblox avatars are not COCO people.
+A motion/shape fallback is used for blocky moving avatars and a circular-object
+fallback for the larger in-game ball. Heuristic detections are labelled as such;
+they are not guaranteed identities or calibrated pitch coordinates.
 """
 from __future__ import annotations
-
-import os
-import urllib.request
+import os, urllib.request
 from collections import defaultdict
 from pathlib import Path
-
 import cv2
 import numpy as np
 
-MODEL_PATH = os.getenv("BCL_YOLO_MODEL", "/models/yolov8n.onnx")
-MODEL_URL = os.getenv(
-    "BCL_YOLO_MODEL_URL",
-    "https://huggingface.co/Kalray/yolov8/resolve/main/yolov8n.onnx",
-)
-INPUT_SIZE = 640
-
+MODEL_PATH=os.getenv("BCL_YOLO_MODEL","/models/yolov8n.onnx")
+MODEL_URL=os.getenv("BCL_YOLO_MODEL_URL","https://huggingface.co/Kalray/yolov8/resolve/main/yolov8n.onnx")
+INPUT_SIZE=640
+BALL_MIN_RADIUS=int(os.getenv("BCL_BALL_MIN_RADIUS","4"))
+BALL_MAX_RADIUS=int(os.getenv("BCL_BALL_MAX_RADIUS","54"))
+PLAYER_MIN_AREA=int(os.getenv("BCL_PLAYER_MIN_AREA","100"))
 
 def _model():
-    path = Path(MODEL_PATH)
+    path=Path(MODEL_PATH)
     if not path.exists():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_suffix(".download")
-        urllib.request.urlretrieve(MODEL_URL, temporary)
-        if temporary.stat().st_size < 1_000_000:
-            temporary.unlink(missing_ok=True)
-            raise RuntimeError("The object-detection model download was incomplete.")
-        temporary.replace(path)
-    net = cv2.dnn.readNetFromONNX(str(path))
+        path.parent.mkdir(parents=True,exist_ok=True)
+        tmp=path.with_suffix(".download")
+        urllib.request.urlretrieve(MODEL_URL,tmp)
+        if tmp.stat().st_size<1_000_000:
+            tmp.unlink(missing_ok=True); raise RuntimeError("Detector model download incomplete.")
+        tmp.replace(path)
+    net=cv2.dnn.readNetFromONNX(str(path))
     net.setPreferableBackend(cv2.dnn.DNN_BACKEND_OPENCV)
     net.setPreferableTarget(cv2.dnn.DNN_TARGET_CPU)
     return net
 
+def _iou(a,b):
+    x1,y1=max(a[0],b[0]),max(a[1],b[1]); x2,y2=min(a[2],b[2]),min(a[3],b[3])
+    inter=max(0,x2-x1)*max(0,y2-y1)
+    aa=max(0,a[2]-a[0])*max(0,a[3]-a[1]); ab=max(0,b[2]-b[0])*max(0,b[3]-b[1])
+    return inter/max(1.0,aa+ab-inter)
 
-def _iou(a, b):
-    x1, y1 = max(a[0], b[0]), max(a[1], b[1])
-    x2, y2 = min(a[2], b[2]), min(a[3], b[3])
-    intersection = max(0, x2 - x1) * max(0, y2 - y1)
-    area_a = max(0, a[2] - a[0]) * max(0, a[3] - a[1])
-    area_b = max(0, b[2] - b[0]) * max(0, b[3] - b[1])
-    return intersection / max(1.0, area_a + area_b - intersection)
+def _yolo(net,frame):
+    h,w=frame.shape[:2]
+    blob=cv2.dnn.blobFromImage(frame,1/255.0,(INPUT_SIZE,INPUT_SIZE),swapRB=True,crop=False)
+    net.setInput(blob); out=np.squeeze(net.forward())
+    if out.ndim!=2: return []
+    if out.shape[0]<out.shape[1]: out=out.T
+    sx,sy=w/INPUT_SIZE,h/INPUT_SIZE; found=[]
+    for row in out:
+        scores=row[4:]; cls=int(np.argmax(scores))
+        if cls not in (0,32): continue
+        conf=float(scores[cls])
+        if conf<(0.25 if cls==32 else 0.30): continue
+        cx,cy,bw,bh=map(float,row[:4])
+        box=[max(0,int((cx-bw/2)*sx)),max(0,int((cy-bh/2)*sy)),min(w,int((cx+bw/2)*sx)),min(h,int((cy+bh/2)*sy))]
+        if box[2]<=box[0] or box[3]<=box[1]: continue
+        found.append({"class":"player" if cls==0 else "ball","bbox":box,"confidence":round(conf,3),"method":"yolov8"})
+    return found
 
+def _roblox_fallback(frame, foreground):
+    """Find large circular moving objects and compact blocky moving avatar blobs."""
+    h,w=frame.shape[:2]; result=[]
+    gray=cv2.cvtColor(frame,cv2.COLOR_BGR2GRAY)
+    blur=cv2.GaussianBlur(gray,(9,9),1.5)
+    circles=cv2.HoughCircles(blur,cv2.HOUGH_GRADIENT,dp=1.2,minDist=max(12,int(min(w,h)*0.018)),
+        param1=95,param2=25,minRadius=BALL_MIN_RADIUS,maxRadius=min(BALL_MAX_RADIUS,max(5,min(w,h)//7)))
+    if circles is not None:
+        for x,y,r in np.round(circles[0]).astype(int):
+            if x-r<0 or y-r<0 or x+r>=w or y+r>=h: continue
+            # Prefer high-contrast circular objects; avoid very large UI circles.
+            patch=gray[y-r:y+r+1,x-r:x+r+1]
+            if patch.size and float(np.std(patch))>12:
+                result.append({"class":"ball","bbox":[x-r,y-r,x+r,y+r],"confidence":0.34,"method":"circle-heuristic"})
+    contours,_=cv2.findContours(foreground,cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE)
+    for c in contours:
+        x,y,bw,bh=cv2.boundingRect(c); area=cv2.contourArea(c)
+        if area<PLAYER_MIN_AREA or bh<16 or bw<7: continue
+        ratio=bw/max(1,bh)
+        if ratio<0.18 or ratio>1.65 or area>w*h*0.08: continue
+        # Avoid near-circular blobs (candidate ball) and extremely flat shadows.
+        if bw>0 and bh>0 and 0.72<ratio<1.35 and area<350: continue
+        result.append({"class":"player","bbox":[x,y,x+bw,y+bh],"confidence":0.25,"method":"motion-shape"})
+    return result
 
-def _detect(net, frame, confidence=0.30):
-    height, width = frame.shape[:2]
-    blob = cv2.dnn.blobFromImage(
-        frame, 1 / 255.0, (INPUT_SIZE, INPUT_SIZE),
-        swapRB=True, crop=False,
-    )
-    net.setInput(blob)
-    output = net.forward()
-    output = np.squeeze(output)
-    if output.ndim != 2:
-        raise RuntimeError(f"Unexpected detector output shape: {output.shape}")
-    if output.shape[0] < output.shape[1]:
-        output = output.T
-    sx, sy = width / INPUT_SIZE, height / INPUT_SIZE
-    boxes, scores, classes = [], [], []
-    for row in output:
-        class_scores = row[4:]
-        class_id = int(np.argmax(class_scores))
-        if class_id not in (0, 32):
-            continue
-        score = float(class_scores[class_id])
-        threshold = 0.24 if class_id == 32 else confidence
-        if score < threshold:
-            continue
-        cx, cy, bw, bh = map(float, row[:4])
-        x1 = max(0, int((cx - bw / 2) * sx))
-        y1 = max(0, int((cy - bh / 2) * sy))
-        x2 = min(width, int((cx + bw / 2) * sx))
-        y2 = min(height, int((cy + bh / 2) * sy))
-        if x2 <= x1 or y2 <= y1:
-            continue
-        boxes.append([x1, y1, x2, y2])
-        scores.append(score)
-        classes.append(class_id)
-    detections = []
-    for class_id in (0, 32):
-        indexes = [i for i, c in enumerate(classes) if c == class_id]
-        if not indexes:
-            continue
-        local = cv2.dnn.NMSBoxes(
-            [ [boxes[i][0], boxes[i][1], boxes[i][2] - boxes[i][0], boxes[i][3] - boxes[i][1]] for i in indexes ], [scores[i] for i in indexes],
-            0.20, 0.45,
-        )
-        for selected in np.array(local).reshape(-1) if len(local) else []:
-            i = indexes[int(selected)]
-            detections.append({
-                "class": "player" if class_id == 0 else "ball",
-                "bbox": boxes[i],
-                "confidence": round(scores[i], 3),
-            })
-    return detections
+def _nms(items, threshold=0.48):
+    kept=[]
+    for cls in ("player","ball"):
+        candidates=sorted([d for d in items if d["class"]==cls],key=lambda d:d["confidence"],reverse=True)
+        chosen=[]
+        for d in candidates:
+            if all(_iou(d["bbox"],p["bbox"])<threshold for p in chosen): chosen.append(d)
+        kept.extend(chosen)
+    return kept
 
-
-def analyse_video(video_path: str, sample_seconds: float = 1.0, max_frames: int = 2400):
-    """Detect people and ball at sampled frames; associate detections using IoU."""
-    net = _model()
-    capture = cv2.VideoCapture(video_path)
-    if not capture.isOpened():
-        raise RuntimeError("OpenCV could not decode this match video.")
-    fps = capture.get(cv2.CAP_PROP_FPS) or 25.0
-    total = capture.get(cv2.CAP_PROP_FRAME_COUNT) or 0
-    duration = total / fps if total else 0
-    interval = max(1, int(round(fps * sample_seconds)))
-    frames, tracks = [], {}
-    next_id = 1
-    frame_index = 0
-    sampled = 0
-    last_seen = {}
-    while sampled < max_frames:
-        ok, frame = capture.read()
-        if not ok:
-            break
-        current = frame_index
-        frame_index += 1
-        if current % interval:
-            continue
-        timestamp = current / fps
-        detections = _detect(net, frame)
-        active = []
-        matched_this_frame = set()
-        for detection in detections:
-            box = detection["bbox"]
-            best_id, best_score = None, 0.0
-            for track_id, previous in tracks.items():
-                if track_id in matched_this_frame or previous["class"] != detection["class"] or timestamp - last_seen.get(track_id, -99) > 2.5:
-                    continue
-                score = _iou(box, previous["bbox"])
-                if score > best_score:
-                    best_id, best_score = track_id, score
-            if best_id is None or best_score < 0.12:
-                best_id = next_id
-                next_id += 1
-            matched_this_frame.add(best_id)
-            detection["track_id"] = best_id
-            tracks[best_id] = {"class": detection["class"], "bbox": box}
-            last_seen[best_id] = timestamp
-            x1, y1, x2, y2 = box
-            detection["center"] = [round((x1 + x2) / 2, 1), round((y1 + y2) / 2, 1)]
-            active.append(detection)
-        frames.append({
-            "t": round(timestamp, 2),
-            "width": int(frame.shape[1]),
-            "height": int(frame.shape[0]),
-            "detections": active,
-        })
-        sampled += 1
-    capture.release()
-    summary = defaultdict(int)
-    visible = defaultdict(list)
-    for frame in frames:
-        for item in frame["detections"]:
-            summary[item["class"]] += 1
-            visible[item["track_id"]].append(frame["t"])
-    player_tracks = [key for key, values in visible.items()
-                     if any(item["class"] == "player" and item["track_id"] == key
-                            for frame in frames for item in frame["detections"])]
-    ball_tracks = [key for key, values in visible.items()
-                   if any(item["class"] == "ball" and item["track_id"] == key
-                          for frame in frames for item in frame["detections"])]
+def analyse_video(video_path:str,sample_seconds:float=0.2,max_frames:int=6000):
+    net=_model(); cap=cv2.VideoCapture(video_path)
+    if not cap.isOpened(): raise RuntimeError("OpenCV could not decode this match video.")
+    fps=cap.get(cv2.CAP_PROP_FPS) or 25.0; total=cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0
+    duration=total/fps if total else 0; interval=max(1,int(round(fps*sample_seconds)))
+    bg=cv2.createBackgroundSubtractorMOG2(history=120,varThreshold=32,detectShadows=False)
+    frames=[]; tracks={}; last_seen={}; next_id=1; index=0; sampled=0
+    while sampled<max_frames:
+        ok,frame=cap.read()
+        if not ok: break
+        current=index; index+=1
+        if current%interval: continue
+        mask=bg.apply(frame,learningRate=0.015)
+        mask=cv2.medianBlur(mask,5)
+        mask=cv2.morphologyEx(mask,cv2.MORPH_OPEN,np.ones((3,3),np.uint8))
+        detections=_yolo(net,frame)
+        fallbacks=_roblox_fallback(frame,mask)
+        # Keep the shape fallback when YOLO does not cover the same object.
+        for d in fallbacks:
+            if not any(x["class"]==d["class"] and _iou(x["bbox"],d["bbox"])>0.25 for x in detections):
+                detections.append(d)
+        detections=_nms(detections)
+        active=[]; matched=set(); timestamp=current/fps
+        for d in detections:
+            box=d["bbox"]; best=None; score=0
+            for tid,prev in tracks.items():
+                if tid in matched or prev["class"]!=d["class"] or timestamp-last_seen.get(tid,-99)>1.2: continue
+                val=_iou(box,prev["bbox"])
+                if val>score: best,score=tid,val
+            if best is None or score<0.04:
+                best=next_id; next_id+=1
+            matched.add(best); tracks[best]={"class":d["class"],"bbox":box}; last_seen[best]=timestamp
+            x1,y1,x2,y2=box
+            d["track_id"]=best; d["center"]=[round((x1+x2)/2,1),round((y1+y2)/2,1)]
+            active.append(d)
+        frames.append({"t":round(timestamp,3),"width":int(frame.shape[1]),"height":int(frame.shape[0]),"detections":active})
+        sampled+=1
+    cap.release()
+    counts=defaultdict(int); ids=defaultdict(set); methods=defaultdict(int)
+    for fr in frames:
+        for d in fr["detections"]:
+            counts[d["class"]]+=1; ids[d["class"]].add(d["track_id"]); methods[d.get("method","unknown")]+=1
     return {
-        "model": "YOLOv8n COCO pretrained detector",
-        "sample_interval_seconds": round(interval / fps, 3),
-        "video_duration_seconds": round(duration, 2),
-        "frames_analysed": sampled,
-        "frames_truncated": bool(duration and sampled * interval / fps < duration - 2),
-        "player_detection_count": summary["player"],
-        "ball_detection_count": summary["ball"],
-        "visual_player_track_count": len(player_tracks),
-        "visual_ball_track_count": len(ball_tracks),
-        "tracks_are_anonymous": True,
-        "coordinate_space": "source-video pixels; not pitch-calibrated",
-        "frames": frames,
+      "model":"YOLOv8n + Roblox motion/shape and circular-ball heuristics",
+      "sample_interval_seconds":round(interval/fps,3),"video_duration_seconds":round(duration,2),
+      "frames_analysed":sampled,"frames_truncated":bool(duration and sampled*interval/fps<duration-2),
+      "player_detection_count":counts["player"],"ball_detection_count":counts["ball"],
+      "visual_player_track_count":len(ids["player"]),"visual_ball_track_count":len(ids["ball"]),
+      "detection_methods":dict(methods),"tracks_are_anonymous":True,
+      "coordinate_space":"source-video pixels; camera/pitch calibration required for pitch coordinates",
+      "roblox_mode":True,"frames":frames
     }
