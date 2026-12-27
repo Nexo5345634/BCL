@@ -97,7 +97,7 @@ export default function Home() {
     setAnalysisStarting(true); setError("");
     try {
       await api(`/api/matches/${encodeURIComponent(selectedMatch.id)}/analysis/process`, { method: "POST" });
-      setVideoAnalysis({ match_id: selectedMatch.id, status: "queued", stage: "queued", metadata: null, frames: [], error: null });
+      setVideoAnalysis({ match_id: selectedMatch.id, status: "queued", stage: "queued", metadata: null, frames: [], tracking: null, error: null });
     } catch (err) { setError(err instanceof Error ? err.message : "Could not start video inspection."); }
     finally { setAnalysisStarting(false); }
   }
