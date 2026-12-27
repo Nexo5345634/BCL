@@ -25,7 +25,9 @@ export default function Home() {
   const [matches, setMatches] = useState<Match[]>([]);
   const [selectedMatch, setSelectedMatch] = useState<Match | null>(null);
   const [playbackUrl, setPlaybackUrl] = useState("");
-  const [playbackLoading, setPlaybackLoading] = useState(false);\n  const [videoAnalysis, setVideoAnalysis] = useState<VideoAnalysis | null>(null);\n  const [analysisStarting, setAnalysisStarting] = useState(false);
+  const [playbackLoading, setPlaybackLoading] = useState(false);
+  const [videoAnalysis, setVideoAnalysis] = useState<VideoAnalysis | null>(null);
+  const [analysisStarting, setAnalysisStarting] = useState(false);
   const [teams, setTeams] = useState<Team[]>([]);
   const [players, setPlayers] = useState<Player[]>([]);
   const [capabilities, setCapabilities] = useState<Capabilities | null>(null);
