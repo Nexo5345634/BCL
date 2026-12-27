@@ -476,7 +476,7 @@ def inspect_match_video(match_id: str):
                             metadata=metadata, frame_keys=frame_keys)
         tracking = analyse_video(
             source_path,
-            sample_seconds=float(os.getenv("BCL_TRACKING_SAMPLE_SECONDS", "1.0")),
+            sample_seconds=float(os.getenv("BCL_TRACKING_SAMPLE_SECONDS", "0.2")),
             max_frames=int(os.getenv("BCL_TRACKING_MAX_FRAMES", "2400")),
         )
         with engine.begin() as conn:
@@ -560,10 +560,10 @@ def analysis_capabilities():
         "private_storage": bool(all(os.getenv(k) for k in ("S3_ENDPOINT_URL", "S3_BUCKET", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY"))),
         "video_inspection": shutil.which("ffprobe") is not None and shutil.which("ffmpeg") is not None,
         "computer_vision_worker": os.path.exists(os.getenv("BCL_YOLO_MODEL", "/models/yolov8n.onnx")),
-        "player_tracking": "YOLOv8 visual detection and anonymous frame-to-frame tracks",
-        "ball_tracking": "YOLOv8 COCO sports-ball detections (may miss small or occluded balls)",
+        "player_tracking": "YOLOv8 plus Roblox motion/shape fallback and anonymous visual tracks",
+        "ball_tracking": "YOLO sports-ball plus circular-object heuristic (Roblox-specific; validate false positives)",
         "event_detection": "not_available",
-        "note": "Player and ball detections are real model outputs. Track IDs are visual and anonymous; coordinates are image pixels. No player identity, pitch position, real-world speed, pass, shot, offside or VAR decision is inferred."
+        "note": "Roblox avatars and the larger ball use motion/shape heuristics alongside YOLO. Results are anonymous image-space tracks and can contain false positives; review the footage before treating event statistics or VAR decisions as fact."
     }
 
 
