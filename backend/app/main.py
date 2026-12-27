@@ -157,6 +157,32 @@ def list_matches():
     return [dict(row) for row in rows]
 
 
+@app.get("/api/matches/{match_id}/playback")
+def get_match_playback(match_id: str):
+    require_database()
+    try:
+        match_uuid = str(uuid.UUID(match_id))
+    except ValueError as exc:
+        raise HTTPException(422, "Invalid match ID.") from exc
+    with engine.connect() as conn:
+        row = conn.execute(
+            text("SELECT video_key FROM matches WHERE id = :id"),
+            {"id": match_uuid},
+        ).mappings().first()
+    if not row:
+        raise HTTPException(404, "Match not found.")
+    client, bucket = storage_client()
+    try:
+        playback_url = client.generate_presigned_url(
+            "get_object",
+            Params={"Bucket": bucket, "Key": row["video_key"]},
+            ExpiresIn=3600,
+        )
+    except Exception as exc:
+        raise HTTPException(502, "Could not prepare secure match playback.") from exc
+    return {"url": playback_url, "expires_in": 3600}
+
+
 @app.post("/api/matches/upload", response_model=MatchOut)
 async def upload_match(
     title: str = Form(...), home_team: str = Form(...), away_team: str = Form(...),
