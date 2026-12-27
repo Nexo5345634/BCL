@@ -16,6 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from .vision import analyse_video
 
 DATABASE_URL = os.getenv("DATABASE_URL", "")
 if DATABASE_URL.startswith("postgres://"):
@@ -79,6 +80,14 @@ def ensure_schema():
                 error TEXT,
                 created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                 updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """))
+
+        conn.execute(text("""
+            CREATE TABLE IF NOT EXISTS match_tracking_results (
+                match_id UUID PRIMARY KEY REFERENCES matches(id) ON DELETE CASCADE,
+                result JSONB NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
             )
         """))
 
@@ -463,7 +472,21 @@ def inspect_match_video(match_id: str):
                 key = f"analysis/{match_id}/frames/frame-{index}.jpg"
                 client.upload_file(frame_path, bucket, key, ExtraArgs={"ContentType": "image/jpeg"})
                 frame_keys.append(key)
-        update_analysis_job(match_id, "completed", "video_inspection_complete",
+        update_analysis_job(match_id, "processing", "detecting_players_and_ball",
+                            metadata=metadata, frame_keys=frame_keys)
+        tracking = analyse_video(
+            source_path,
+            sample_seconds=float(os.getenv("BCL_TRACKING_SAMPLE_SECONDS", "1.0")),
+            max_frames=int(os.getenv("BCL_TRACKING_MAX_FRAMES", "2400")),
+        )
+        with engine.begin() as conn:
+            conn.execute(text("""
+                INSERT INTO match_tracking_results (match_id, result)
+                VALUES (:match_id, CAST(:result AS jsonb))
+                ON CONFLICT (match_id) DO UPDATE
+                SET result = EXCLUDED.result, created_at = NOW()
+            """), {"match_id": match_id, "result": json.dumps(tracking)})
+        update_analysis_job(match_id, "completed", "player_ball_tracking_complete",
                             metadata=metadata, frame_keys=frame_keys)
     except Exception as exc:
         update_analysis_job(match_id, "failed", "failed", error=str(exc)[:1000])
@@ -496,7 +519,7 @@ def start_match_analysis(match_id: str, background_tasks: BackgroundTasks):
         """), {"id": str(uuid.uuid4()), "match_id": match_uuid})
     background_tasks.add_task(inspect_match_video, match_uuid)
     return {"match_id": match_uuid, "status": "queued",
-            "message": "Video inspection queued. This extracts technical metadata and preview frames only; it does not track players or the ball."}
+            "message": "Video analysis queued. It will inspect the file and run YOLO player/ball detection with visual track IDs."}
 
 
 @app.get("/api/matches/{match_id}/analysis")
@@ -511,9 +534,12 @@ def get_match_analysis(match_id: str):
             SELECT status, stage, metadata, frame_keys, error, created_at, updated_at
             FROM match_analysis_jobs WHERE match_id = :id
         """), {"id": match_uuid}).mappings().first()
+        tracking_row = conn.execute(text("""
+            SELECT result - 'frames' AS summary FROM match_tracking_results WHERE match_id = :id
+        """), {"id": match_uuid}).mappings().first()
     if not row:
         return {"match_id": match_uuid, "status": "not_started", "stage": "not_started",
-                "metadata": None, "frames": [], "error": None}
+                "metadata": None, "frames": [], "tracking": None, "error": None}
     frame_urls = []
     if row["frame_keys"]:
         client, bucket = storage_client()
@@ -522,7 +548,8 @@ def get_match_analysis(match_id: str):
                 "get_object", Params={"Bucket": bucket, "Key": key}, ExpiresIn=3600
             )})
     return {"match_id": match_uuid, "status": row["status"], "stage": row["stage"],
-            "metadata": row["metadata"], "frames": frame_urls, "error": row["error"],
+            "metadata": row["metadata"], "frames": frame_urls,
+            "tracking": tracking_row["summary"] if tracking_row else None, "error": row["error"],
             "created_at": row["created_at"], "updated_at": row["updated_at"]}
 
 
@@ -532,9 +559,25 @@ def analysis_capabilities():
         "video_upload": True,
         "private_storage": bool(all(os.getenv(k) for k in ("S3_ENDPOINT_URL", "S3_BUCKET", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY"))),
         "video_inspection": shutil.which("ffprobe") is not None and shutil.which("ffmpeg") is not None,
-        "computer_vision_worker": False,
-        "player_tracking": "not_available",
-        "ball_tracking": "not_available",
+        "computer_vision_worker": os.path.exists(os.getenv("BCL_YOLO_MODEL", "/models/yolov8n.onnx")),
+        "player_tracking": "YOLOv8 visual detection and anonymous frame-to-frame tracks",
+        "ball_tracking": "YOLOv8 COCO sports-ball detections (may miss small or occluded balls)",
         "event_detection": "not_available",
-        "note": "Video metadata and preview-frame extraction are available. Player/ball tracking and match statistics remain unavailable until a validated computer-vision worker is connected."
+        "note": "Player and ball detections are real model outputs. Track IDs are visual and anonymous; coordinates are image pixels. No player identity, pitch position, real-world speed, pass, shot, offside or VAR decision is inferred."
     }
+
+
+@app.get("/api/matches/{match_id}/tracking")
+def get_match_tracking(match_id: str):
+    require_database()
+    try:
+        match_uuid = str(uuid.UUID(match_id))
+    except ValueError as exc:
+        raise HTTPException(422, "Invalid match ID.") from exc
+    with engine.connect() as conn:
+        row = conn.execute(text("""
+            SELECT result FROM match_tracking_results WHERE match_id = :id
+        """), {"id": match_uuid}).mappings().first()
+    if not row:
+        raise HTTPException(404, "Tracking results are not ready for this match.")
+    return row["result"]
