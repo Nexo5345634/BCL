@@ -99,7 +99,7 @@ export default function MatchReplay({ matchId, playbackUrl, homeTeam, awayTeam }
     for(const side of [-1,1])for(let tier=0;tier<4;tier++){const stand=new THREE.Mesh(new THREE.BoxGeometry(17,2.2,120),new THREE.MeshStandardMaterial({color:tier%2?"#30363a":"#252b2f",roughness:.9}));stand.position.set(side*(43+tier*4),2+tier*2.3,0);scene.add(stand);}
     for(const x of [-1,1])for(const z of [-1,1]){const pole=new THREE.Mesh(new THREE.CylinderGeometry(.18,.25,25,8),new THREE.MeshStandardMaterial({color:"#5b6265",metalness:.4,roughness:.6}));pole.position.set(x*54,12.5,z*65);scene.add(pole);const lamp=new THREE.PointLight("#e9f0f5",28,65,2);lamp.position.set(x*54,25,z*65);scene.add(lamp);}
     const players=new Map<number,THREE.Group>();
-    const ball=new THREE.Mesh(new THREE.SphereGeometry(.9,32,24),new THREE.MeshStandardMaterial({color:"#ff7a18",emissive:"#b83b00",emissiveIntensity:1.5,roughness:.24,metalness:.02}));ball.castShadow=true;scene.add(ball);
+    const ball=new THREE.Mesh(new THREE.SphereGeometry(.9,32,24),new THREE.MeshStandardMaterial({color:"#ff7a18",emissive:"#b83b00",emissiveIntensity:1.5,roughness:.24,metalness:.02,transparent:true,opacity:1}));ball.castShadow=true;scene.add(ball);
     const seamMat=new THREE.MeshBasicMaterial({color:"#fff4d6"});for(let i=0;i<3;i++){const seam=new THREE.Mesh(new THREE.TorusGeometry(.91,.022,6,40),seamMat);seam.rotation.set(i*.9,i*1.2,0);ball.add(seam);}
     const ballHalo=new THREE.Mesh(new THREE.RingGeometry(1.08,1.28,40),new THREE.MeshBasicMaterial({color:"#ff8a22",transparent:true,opacity:.95,side:THREE.DoubleSide}));ballHalo.rotation.x=-Math.PI/2;ball.add(ballHalo);
     const ballGlow=new THREE.PointLight("#ff7a18",2.2,12);ball.add(ballGlow);
@@ -125,7 +125,9 @@ export default function MatchReplay({ matchId, playbackUrl, homeTeam, awayTeam }
     const visible=new Set<number>();
     engine.players.forEach((model,id)=>{
       const observations=frames.flatMap(f=>{const d=f.detections.find(v=>v.class==="player"&&v.track_id===id);return d?[{t:f.t,d,w:f.width,h:f.height}]:[];});
-      let before:typeof observations[number]|undefined,after:typeof observations[number]|undefined;
+      type PlayerObservation = {t:number;d:Detection;w:number;h:number};
+      let before:PlayerObservation|undefined;
+      let after:PlayerObservation|undefined;
       for(const o of observations){if(o.t<=time)before=o;if(o.t>=time){after=o;break;}}
       if(!before&&!after){model.visible=false;return;}
       const a=before||after!,b=after||before!;
