@@ -196,7 +196,16 @@ function MatchStudio({ players, teams, capabilities }: { players: Player[]; team
   const [minute, setMinute] = useState("");
   const [description, setDescription] = useState("");
   const [decision, setDecision] = useState("Pending review");
-  const [incidents, setIncidents] = useState<{id:number;minute:string;type:string;description:string;decision:string}[]>([]);
+  const [incidents, setIncidents] = useState<{id:string;minute:string;incident_type:string;description:string;decision:string}[]>([]);
+  const [varError, setVarError] = useState("");
+  const [varSaving, setVarSaving] = useState(false);
+  useEffect(() => {
+    if (!API) return;
+    fetch(API + "/api/var/incidents").then(async response => {
+      if (!response.ok) throw new Error("Could not load saved VAR incidents.");
+      return response.json();
+    }).then(setIncidents).catch(err => setVarError(err instanceof Error ? err.message : "Could not load VAR incidents."));
+  }, []);
   const chosen = players.find(p => p.id === selectedPlayer) || players[0];
   const kitColors: Record<string,string> = { Graphite: "#9aa1a0", "Black & grey": "#545b60", "White & silver": "#e4e7e5", "Classic colour": "#b7f36b" };
   const pitchBg: Record<string,string> = { "Night stadium": "linear-gradient(135deg,#17251e,#243b2c)", "Monochrome": "linear-gradient(135deg,#282b2a,#414644)", "Bright broadcast": "linear-gradient(135deg,#28643e,#36804d)" };
@@ -252,9 +261,10 @@ function MatchStudio({ players, teams, capabilities }: { players: Player[]; team
         <select value={decision} onChange={e=>setDecision(e.target.value)} style={field}>{["Pending review","Decision stands","Decision overturned","Insufficient footage"].map(v=><option key={v}>{v}</option>)}</select>
       </div>
       <textarea value={description} onChange={e=>setDescription(e.target.value)} placeholder="Incident notes and evidence from the footage…" rows={2} style={{...field,marginTop:9,resize:"vertical"}}/>
-      <button onClick={()=>{if(!minute.trim())return;setIncidents(old=>[{id:Date.now(),minute:minute.trim(),type:incident,description:description.trim(),decision},...old]);setMinute("");setDescription("");setDecision("Pending review");}} style={{...button,marginTop:9}}>Add VAR incident</button>
+      {varError && <div role="alert" style={{color:"#ffb4a9",fontSize:12,marginTop:8}}>{varError}</div>}
+      <button disabled={varSaving} onClick={async()=>{if(!minute.trim())return;setVarSaving(true);setVarError("");try{const response=await fetch(API + "/api/var/incidents",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({minute:minute.trim(),incident_type:incident,description:description.trim(),decision})});if(!response.ok){const data=await response.json().catch(()=>({}));throw new Error(data.detail||"Could not save VAR incident.");}const saved=await response.json();setIncidents(old=>[saved,...old]);setMinute("");setDescription("");setDecision("Pending review");}catch(err){setVarError(err instanceof Error?err.message:"Could not save VAR incident.");}finally{setVarSaving(false);}}} style={{...button,marginTop:9,opacity:varSaving?.65:1}}>{varSaving?"Saving…":"Save VAR incident"}</button>
       <div style={{marginTop:16}}>
-        {incidents.length===0?<div className="muted" style={{fontSize:12,padding:"14px 0",borderTop:"1px solid #252c27"}}>No incidents logged in this session yet.</div>:incidents.map(item=><div key={item.id} style={{borderTop:"1px solid #252c27",padding:"12px 0",display:"grid",gridTemplateColumns:"65px minmax(0,1fr) auto",gap:10,alignItems:"start"}}><b style={{color:"#b7f36b"}}>{item.minute}</b><div><b style={{fontSize:13}}>{item.type}</b>{item.description&&<div className="muted" style={{fontSize:11,marginTop:4}}>{item.description}</div>}</div><span style={{fontSize:10,color:item.decision==="Pending review"?"#e3ad71":"#b7f36b"}}>{item.decision}</span></div>)}
+        {incidents.length===0?<div className="muted" style={{fontSize:12,padding:"14px 0",borderTop:"1px solid #252c27"}}>No VAR incidents saved yet.</div>:incidents.map(item=><div key={item.id} style={{borderTop:"1px solid #252c27",padding:"12px 0",display:"grid",gridTemplateColumns:"65px minmax(0,1fr) auto",gap:10,alignItems:"start"}}><b style={{color:"#b7f36b"}}>{item.minute}</b><div><b style={{fontSize:13}}>{item.incident_type}</b>{item.description&&<div className="muted" style={{fontSize:11,marginTop:4}}>{item.description}</div>}</div><span style={{fontSize:10,color:item.decision==="Pending review"?"#e3ad71":"#b7f36b"}}>{item.decision}</span></div>)}
       </div>
     </div>
     <div style={{...panel,display:"flex",gap:10,alignItems:"center"}}><AlertTriangle size={18} style={{color:"#e3ad71"}}/><div><b style={{fontSize:13}}>Real-data requirement</b><div className="muted" style={{fontSize:11,marginTop:3}}>3D tracking, player accessories, shirt customisation, camera reconstruction, offside lines and automated event detection need calibrated video, player identity data and a processing engine. The current screen does not invent those results.</div></div></div>
