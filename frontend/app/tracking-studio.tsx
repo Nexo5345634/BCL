@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 const API = (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/$/, "");
 type Match = { id:string; title:string; home_team:string; away_team:string };
-type Detection = { class:"player"|"ball"; track_id:number; bbox:number[]; center:number[]; confidence:number };
+type Detection = { class:"player"|"ball"; track_id:number; bbox:number[]; center:number[]; confidence:number; method?:string };
 type Frame = { t:number; width:number; height:number; detections:Detection[] };
 type Tracking = { frames:Frame[]; frames_analysed:number; sample_interval_seconds:number; video_duration_seconds:number; frames_truncated:boolean; ball_detection_count:number; player_detection_count:number; model:string; coordinate_space:string; detection_methods?:Record<string,number>; roblox_mode?:boolean };
 
