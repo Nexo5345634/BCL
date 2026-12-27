@@ -9,7 +9,7 @@ type Team = { id: string; name: string; short_name: string | null; created_at: s
 type Player = { id: string; name: string; team_id: string | null; position: string | null; shirt_number: number | null; created_at: string };
 type Capabilities = { video_upload: boolean; private_storage: boolean; computer_vision_worker: boolean; player_tracking: string; ball_tracking: string; event_detection: string; note: string };
 type Playback = { url: string; expires_in: number };
-type VideoAnalysis = { match_id: string; status: string; stage: string; metadata: null | { filename: string; duration_seconds: number; duration_label: string; width: number; height: number; frame_rate: string; video_codec: string; audio_present: boolean; container: string; file_size_bytes: number }; frames: {url:string}[]; error: string | null };
+type VideoAnalysis = { match_id: string; status: string; stage: string; metadata: null | { filename: string; duration_seconds: number; duration_label: string; width: number; height: number; frame_rate: string; video_codec: string; audio_present: boolean; container: string; file_size_bytes: number }; frames: {url:string}[]; tracking: null | { model:string; frames_analysed:number; player_detection_count:number; ball_detection_count:number; visual_player_track_count:number; visual_ball_track_count:number; coordinate_space:string; frames_truncated:boolean }; error: string | null };
 
 const API = (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/$/, "");
 const navItems: { label: Section; icon: typeof LayoutDashboard }[] = [
@@ -73,8 +73,12 @@ export default function Home() {
   async function openMatchReview(match: Match) {
     setSelectedMatch(match); setPlaybackUrl(""); setVideoAnalysis(null); setPlaybackLoading(true); setError(""); setNotice("");
     try {
-      const playback = await api(`/api/matches/${encodeURIComponent(match.id)}/playback`) as Playback;
+      const [playback, analysis] = await Promise.all([
+        api(`/api/matches/${encodeURIComponent(match.id)}/playback`) as Promise<Playback>,
+        api(`/api/matches/${encodeURIComponent(match.id)}/analysis`) as Promise<VideoAnalysis>,
+      ]);
       setPlaybackUrl(playback.url);
+      if (analysis.status !== "not_started") setVideoAnalysis(analysis);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not open this match.");
     } finally { setPlaybackLoading(false); }
@@ -93,7 +97,7 @@ export default function Home() {
     setAnalysisStarting(true); setError("");
     try {
       await api(`/api/matches/${encodeURIComponent(selectedMatch.id)}/analysis/process`, { method: "POST" });
-      setVideoAnalysis({ match_id: selectedMatch.id, status: "queued", stage: "queued", metadata: null, frames: [], error: null });
+      setVideoAnalysis({ match_id: selectedMatch.id, status: "queued", stage: "queued", metadata: null, frames: [], tracking: null, error: null });
     } catch (err) { setError(err instanceof Error ? err.message : "Could not start video inspection."); }
     finally { setAnalysisStarting(false); }
   }
@@ -173,8 +177,8 @@ export default function Home() {
             <div className="muted" style={{ fontSize: 11, marginTop: 9 }}>Secure playback link expires after one hour. Reopen the match to generate a fresh link.</div>
             <div style={{borderTop:"1px solid #252c27",marginTop:16,paddingTop:15}}>
               <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:12,flexWrap:"wrap"}}>
-                <div><b style={{fontSize:14}}>VIDEO INSPECTION</b><div className="muted" style={{fontSize:11,marginTop:4}}>Reads the real file metadata and extracts three preview frames.</div></div>
-                <button type="button" disabled={analysisStarting || videoAnalysis?.status==="processing" || videoAnalysis?.status==="queued"} onClick={startVideoInspection} style={{...button,opacity:analysisStarting?0.65:1}}>{analysisStarting?"Starting…":videoAnalysis?.status==="processing"||videoAnalysis?.status==="queued"?"Inspecting…":videoAnalysis?.status==="completed"?"Run again":"Inspect video"}</button>
+                <div><b style={{fontSize:14}}>AI VIDEO TRACKING</b><div className="muted" style={{fontSize:11,marginTop:4}}>Detects players and the ball in sampled frames and assigns visual tracking IDs.</div></div>
+                <button type="button" disabled={analysisStarting || videoAnalysis?.status==="processing" || videoAnalysis?.status==="queued"} onClick={startVideoInspection} style={{...button,opacity:analysisStarting?0.65:1}}>{analysisStarting?"Starting…":videoAnalysis?.status==="processing"||videoAnalysis?.status==="queued"?"Analysing…":videoAnalysis?.status==="completed"?"Run tracking again":"Run AI tracking"}</button>
               </div>
               {videoAnalysis && <div style={{marginTop:12}}>
                 <div style={{fontSize:12,color:videoAnalysis.status==="failed"?"#ffb4a9":"#b7f36b"}}>{videoAnalysis.status.toUpperCase()} · {videoAnalysis.stage.replaceAll("_"," ")}</div>
@@ -182,8 +186,22 @@ export default function Home() {
                 {videoAnalysis.metadata && <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(120px,1fr))",gap:8,marginTop:12}}>
                   {[["Duration",videoAnalysis.metadata.duration_label],["Resolution",videoAnalysis.metadata.width+" × "+videoAnalysis.metadata.height],["Frame rate",videoAnalysis.metadata.frame_rate],["Video codec",videoAnalysis.metadata.video_codec],["Audio",videoAnalysis.metadata.audio_present?"Present":"None"],["File size",(videoAnalysis.metadata.file_size_bytes/1048576).toFixed(1)+" MB"]].map(([label,value])=><div key={label} style={{background:"#0b0f0c",border:"1px solid #252c27",borderRadius:8,padding:10}}><div className="muted" style={{fontSize:10}}>{label}</div><b style={{fontSize:13}}>{value}</b></div>)}
                 </div>}
+                {videoAnalysis.tracking && <div style={{marginTop:14}}>
+                  <b style={{fontSize:13}}>COMPUTER VISION RESULTS</b>
+                  <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(125px,1fr))",gap:8,marginTop:10}}>
+                    {[
+                      ["Visual player tracks",videoAnalysis.tracking.visual_player_track_count],
+                      ["Ball tracks",videoAnalysis.tracking.visual_ball_track_count],
+                      ["Player detections",videoAnalysis.tracking.player_detection_count],
+                      ["Ball detections",videoAnalysis.tracking.ball_detection_count],
+                      ["Frames analysed",videoAnalysis.tracking.frames_analysed],
+                    ].map(([label,value])=><div key={label} style={{background:"#0b0f0c",border:"1px solid #252c27",borderRadius:8,padding:11}}><div className="muted" style={{fontSize:10}}>{label}</div><b style={{fontSize:22}}>{value}</b></div>)}
+                  </div>
+                  <div className="muted" style={{fontSize:11,marginTop:9}}>{videoAnalysis.tracking.model} · {videoAnalysis.tracking.frames_truncated?"The processing frame limit was reached; later footage was not analysed.":"Processed sampled frames from the available video."}</div>
+                  <div className="muted" style={{fontSize:11,marginTop:5}}>Tracking coordinates are source-video pixels. IDs are anonymous visual tracks, not confirmed player identities. This model does not yet calculate real-world speed, passes, shots, pitch positions or offside.</div>
+                </div>}
                 {videoAnalysis.frames.length>0 && <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(140px,1fr))",gap:9,marginTop:12}}>{videoAnalysis.frames.map((frame,i)=><img key={i} src={frame.url} alt={"Extracted match frame "+(i+1)} style={{width:"100%",borderRadius:8,border:"1px solid #303a32"}} />)}</div>}
-                <div className="muted" style={{fontSize:11,marginTop:10}}>This is genuine file inspection only. It does not yet identify players, follow the ball, detect passes or calculate player speeds.</div>
+                <div className="muted" style={{fontSize:11,marginTop:10}}>The tracker uses real YOLO model detections. Results depend on camera angle, video quality, occlusion and ball visibility.</div>
               </div>}
             </div>
           </div>}
