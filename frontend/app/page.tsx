@@ -309,20 +309,10 @@ function MatchStudio({ players, teams, capabilities }: { players: Player[]; team
         </div>
       </div>
     </div>
-    <div style={panel}>
-      <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:6}}><Video size={18} style={{color:"#b7f36b"}}/><h3 style={{margin:0,fontSize:17}}>VAR REVIEW CENTRE</h3></div>
-      <p className="muted" style={{fontSize:12,marginTop:0}}>Log and review incidents against match footage. This is a manual review log, not an official automated referee decision system.</p>
-      <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(150px,1fr))",gap:9,marginTop:14}}>
-        <select value={incident} onChange={e=>setIncident(e.target.value)} style={field}>{["Possible foul","Penalty check","Possible handball","Offside check","Goal-line check","Red-card review","Other incident"].map(v=><option key={v}>{v}</option>)}</select>
-        <input value={minute} onChange={e=>setMinute(e.target.value)} placeholder="Match time (e.g. 67:24)" style={field}/>
-        <select value={decision} onChange={e=>setDecision(e.target.value)} style={field}>{["Pending review","Decision stands","Decision overturned","Insufficient footage"].map(v=><option key={v}>{v}</option>)}</select>
-      </div>
-      <textarea value={description} onChange={e=>setDescription(e.target.value)} placeholder="Incident notes and evidence from the footage…" rows={2} style={{...field,marginTop:9,resize:"vertical"}}/>
-      {varError && <div role="alert" style={{color:"#ffb4a9",fontSize:12,marginTop:8}}>{varError}</div>}
-      <button disabled={varSaving} onClick={async()=>{if(!minute.trim())return;setVarSaving(true);setVarError("");try{const response=await fetch(API + "/api/var/incidents",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({minute:minute.trim(),incident_type:incident,description:description.trim(),decision})});if(!response.ok){const data=await response.json().catch(()=>({}));throw new Error(data.detail||"Could not save VAR incident.");}const saved=await response.json();setIncidents(old=>[saved,...old]);setMinute("");setDescription("");setDecision("Pending review");}catch(err){setVarError(err instanceof Error?err.message:"Could not save VAR incident.");}finally{setVarSaving(false);}}} style={{...button,marginTop:9,opacity:varSaving ? 0.65 : 1}}>{varSaving?"Saving…":"Save VAR incident"}</button>
-      <div style={{marginTop:16}}>
-        {incidents.length===0?<div className="muted" style={{fontSize:12,padding:"14px 0",borderTop:"1px solid #252c27"}}>No VAR incidents saved yet.</div>:incidents.map(item=><div key={item.id} style={{borderTop:"1px solid #252c27",padding:"12px 0",display:"grid",gridTemplateColumns:"65px minmax(0,1fr) auto",gap:10,alignItems:"start"}}><b style={{color:"#b7f36b"}}>{item.minute}</b><div><b style={{fontSize:13}}>{item.incident_type}</b>{item.description&&<div className="muted" style={{fontSize:11,marginTop:4}}>{item.description}</div>}</div><span style={{fontSize:10,color:item.decision==="Pending review"?"#e3ad71":"#b7f36b"}}>{item.decision}</span></div>)}
-      </div>
+    <div style={{...panel,borderColor:"#394239"}}>
+      <div style={{fontSize:11,letterSpacing:1.3,color:"#b7f36b",marginBottom:7}}>MATCH-LINKED VAR</div>
+      <b style={{fontSize:14}}>Review incidents from the Matches section</b>
+      <p className="muted" style={{fontSize:12,lineHeight:1.6,marginBottom:0}}>VAR reviews are now attached to the selected fixture. Open Matches, choose Review match, and use its VAR Review panel. It uses that match's original uploaded video, synchronized 3D replay, timestamp and match ID so incidents cannot accidentally be logged against unrelated footage.</p>
     </div>
     <div style={{...panel,display:"flex",gap:10,alignItems:"center"}}><AlertTriangle size={18} style={{color:"#e3ad71"}}/><div><b style={{fontSize:13}}>Real-data requirement</b><div className="muted" style={{fontSize:11,marginTop:3}}>3D tracking, player accessories, shirt customisation, camera reconstruction, offside lines and automated event detection need calibrated video, player identity data and a processing engine. The current screen does not invent those results.</div></div></div>
   </div>;
