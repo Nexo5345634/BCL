@@ -86,7 +86,7 @@ def _detect(net, frame, confidence=0.30):
         if not indexes:
             continue
         local = cv2.dnn.NMSBoxes(
-            [boxes[i] for i in indexes], [scores[i] for i in indexes],
+            [ [boxes[i][0], boxes[i][1], boxes[i][2] - boxes[i][0], boxes[i][3] - boxes[i][1]] for i in indexes ], [scores[i] for i in indexes],
             0.20, 0.45,
         )
         for selected in np.array(local).reshape(-1) if len(local) else []:
