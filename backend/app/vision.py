@@ -125,11 +125,12 @@ def analyse_video(video_path: str, sample_seconds: float = 1.0, max_frames: int 
         timestamp = current / fps
         detections = _detect(net, frame)
         active = []
+        matched_this_frame = set()
         for detection in detections:
             box = detection["bbox"]
             best_id, best_score = None, 0.0
             for track_id, previous in tracks.items():
-                if previous["class"] != detection["class"] or timestamp - last_seen.get(track_id, -99) > 2.5:
+                if track_id in matched_this_frame or previous["class"] != detection["class"] or timestamp - last_seen.get(track_id, -99) > 2.5:
                     continue
                 score = _iou(box, previous["bbox"])
                 if score > best_score:
@@ -137,6 +138,7 @@ def analyse_video(video_path: str, sample_seconds: float = 1.0, max_frames: int 
             if best_id is None or best_score < 0.12:
                 best_id = next_id
                 next_id += 1
+            matched_this_frame.add(best_id)
             detection["track_id"] = best_id
             tracks[best_id] = {"class": detection["class"], "bbox": box}
             last_seen[best_id] = timestamp
