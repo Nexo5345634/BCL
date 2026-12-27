@@ -80,6 +80,7 @@ export default function MatchReplay({ matchId, playbackUrl, homeTeam, awayTeam }
   const [saving,setSaving] = useState(false);
   const [ballTrackingLabel,setBallTrackingLabel] = useState("Waiting for tracking");
   const [testMode,setTestMode] = useState(false);
+  const [overlayEnabled,setOverlayEnabled] = useState(true);
 
   useEffect(()=>{ trackingRef.current=tracking; },[tracking]);
   const startTestMatch=useCallback(()=>{
@@ -256,7 +257,28 @@ export default function MatchReplay({ matchId, playbackUrl, homeTeam, awayTeam }
     <div style={{display:"grid",gridTemplateColumns:"minmax(0,1fr)",gap:12,alignItems:"start"}}>
       <div style={{...panel,order:2}}>
         <div style={{display:"flex",justifyContent:"space-between",gap:8,flexWrap:"wrap",alignItems:"center",marginBottom:9}}><b style={{fontSize:12}}>ORIGINAL MATCH VIDEO · SEPARATE SOURCE</b><span style={{fontSize:10,color:"#929b94"}}>{testMode?"Test simulation active":"Source footage"}</span></div>
-        {testMode?<div style={{aspectRatio:"16/9",background:"#090d0c",borderRadius:9,display:"grid",placeItems:"center",color:"#dce4dc",textAlign:"center",padding:20}}><div><b style={{fontSize:18,color:"#b7f36b"}}>BCL TEST MATCH</b><div style={{fontSize:12,marginTop:8}}>Synthetic match simulation · not real match footage</div><div style={{fontSize:11,color:"#929b94",marginTop:5}}>Use the synchronized timeline and play controls to inspect the 3D simulation.</div></div></div>:<video ref={videoRef} key={playbackUrl} src={playbackUrl} controls playsInline preload="metadata" onLoadedMetadata={e=>{setDuration(e.currentTarget.duration||duration);}} onPlay={()=>setPlaying(true)} onPause={()=>setPlaying(false)} onSeeked={e=>setTime(e.currentTarget.currentTime)} onTimeUpdate={e=>{if(!playing)setTime(e.currentTarget.currentTime);}} style={{width:"100%",aspectRatio:"16/9",background:"#000",borderRadius:9,display:"block"}}/>}
+        <div style={{position:"relative",width:"100%",aspectRatio:"16/9",background:"#050706",borderRadius:9,overflow:"hidden"}}>
+          {testMode?<div style={{width:"100%",height:"100%",display:"grid",placeItems:"center",color:"#dce4dc",textAlign:"center",padding:20}}><div><b style={{fontSize:18,color:"#b7f36b"}}>BCL TEST MATCH</b><div style={{fontSize:12,marginTop:8}}>Synthetic tracking simulation · not original match footage</div><div style={{fontSize:11,color:"#929b94",marginTop:5}}>Use the 3D replay to inspect the simulated movement.</div></div></div>:<video ref={videoRef} key={playbackUrl} src={playbackUrl} controls playsInline preload="metadata" onLoadedMetadata={e=>{setDuration(e.currentTarget.duration||duration);}} onPlay={()=>setPlaying(true)} onPause={()=>setPlaying(false)} onSeeked={e=>setTime(e.currentTarget.currentTime)} onTimeUpdate={e=>{if(!playing)setTime(e.currentTarget.currentTime);}} style={{width:"100%",height:"100%",objectFit:"contain",background:"#000",display:"block"}}/>}
+          {overlayEnabled&&!testMode&&<div style={{position:"absolute",inset:"0 0 38px 0",pointerEvents:"none",fontFamily:"Arial,sans-serif",color:"#fff",textShadow:"0 1px 3px #000"}}>
+            <div style={{position:"absolute",left:12,top:12,display:"flex",alignItems:"stretch",background:"rgba(5,9,8,.88)",border:"1px solid rgba(255,255,255,.3)",borderRadius:5,overflow:"hidden",boxShadow:"0 3px 14px #0008"}}>
+              <div style={{padding:"8px 12px",background:"#b7f36b",color:"#10150d",fontSize:10,fontWeight:900,letterSpacing:1}}>BCL</div>
+              <div style={{padding:"7px 12px",minWidth:74}}><div style={{fontSize:8,color:"#b7f36b",fontWeight:800}}>HOME</div><b style={{fontSize:16}}>{homeTeam}</b></div>
+              <div style={{padding:"8px 8px",fontSize:13,fontWeight:900,alignSelf:"center"}}>—</div>
+              <div style={{padding:"7px 12px",minWidth:74}}><div style={{fontSize:8,color:"#b7f36b",fontWeight:800}}>AWAY</div><b style={{fontSize:16}}>{awayTeam}</b></div>
+              <div style={{padding:"8px 12px",background:"rgba(255,255,255,.1)",fontSize:13,fontWeight:900,alignSelf:"center",fontVariantNumeric:"tabular-nums"}}>{stamp(time)}</div>
+            </div>
+            <div style={{position:"absolute",right:12,top:12,width:150,padding:9,background:"rgba(5,9,8,.86)",border:"1px solid rgba(255,255,255,.28)",borderRadius:5}}>
+              <div style={{fontSize:8,color:"#b7f36b",letterSpacing:1,fontWeight:900}}>BCL AI MATCH READ</div>
+              <div style={{fontSize:11,marginTop:6,lineHeight:1.6}}>PLAYERS <b>{mapPlayers.length}</b><br/>BALL <b>{mapBall?"TRACKED":"NOT FOUND"}</b><br/>BALL SPEED <b>{ballRead?ballRead.speed.toFixed(0)+" px/s":"—"}</b></div>
+              <div style={{fontSize:8,color:"#c2cbc3",marginTop:5}}>Visual estimates · not official match statistics</div>
+            </div>
+            {mapFrame&&mapFrame.detections.filter(d=>d.class==="player"||d.class==="ball").map(d=><div key={d.class+"-"+d.track_id} style={{position:"absolute",left:(d.bbox[0]/Math.max(1,mapFrame.width)*100)+"%",top:(d.bbox[1]/Math.max(1,mapFrame.height)*100)+"%",width:(Math.max(1,d.bbox[2]-d.bbox[0])/Math.max(1,mapFrame.width)*100)+"%",height:(Math.max(1,d.bbox[3]-d.bbox[1])/Math.max(1,mapFrame.height)*100)+"%",border:d.class==="ball"?"2px solid #ff9a43":"1px solid #b7f36b",borderRadius:d.class==="ball"?"50%":3,boxSizing:"border-box"}}>
+              <span style={{position:"absolute",left:-1,top:-15,fontSize:8,lineHeight:"13px",padding:"0 3px",background:d.class==="ball"?"#ff9a43":"#b7f36b",color:"#10150d",fontWeight:900,borderRadius:2}}>{d.class==="ball"?"BALL":"P"+d.track_id}</span>
+            </div>)}
+            <div style={{position:"absolute",left:12,bottom:12,padding:"7px 10px",background:"rgba(5,9,8,.88)",borderLeft:"3px solid #b7f36b",borderRadius:3,fontSize:9,letterSpacing:.5}}>AI TRACKING {tracking?"ACTIVE":"AWAITING DATA"} · {tracking?.frames_analysed??0} FRAMES ANALYSED</div>
+          </div>}
+        </div>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,marginTop:8,flexWrap:"wrap"}}><span style={{fontSize:10,color:"#929b94"}}>{testMode?"Synthetic simulation":"Original footage with synchronised graphics"}</span><button style={button} onClick={()=>setOverlayEnabled(v=>!v)}>{overlayEnabled?"Hide broadcast overlay":"Show broadcast overlay"}</button></div>
       </div>
       <div style={{...panel,order:1}}>
         <div style={{display:"flex",justifyContent:"space-between",gap:8,alignItems:"center",flexWrap:"wrap",marginBottom:9}}><b style={{fontSize:15}}>3D MATCH REPLAY · FULL PITCH</b><span style={{fontSize:10,color:"#929b94"}}>Synchronized view</span></div>
