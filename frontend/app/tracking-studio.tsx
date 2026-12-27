@@ -19,7 +19,10 @@ export default function TrackingStudio(){
  const [videoUrl,setVideoUrl]=useState("");
  const [time,setTime]=useState(0);
  const [playing,setPlaying]=useState(false);
- const [showBallTrail,setShowBallTrail]=useState(false);\n const [var3d,setVar3d]=useState(false);\n const [varDecision,setVarDecision]=useState("Pending review");\n const [varSave,setVarSave]=useState("");
+ const [showBallTrail,setShowBallTrail]=useState(false);
+ const [var3d,setVar3d]=useState(false);
+ const [varDecision,setVarDecision]=useState("Pending review");
+ const [varSave,setVarSave]=useState("");
  const [camera,setCamera]=useState("Tactical");
  const [yaw,setYaw]=useState(0);
  const [zoom,setZoom]=useState(1);
