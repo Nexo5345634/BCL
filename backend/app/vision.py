@@ -116,16 +116,45 @@ def analyse_video(video_path:str,sample_seconds:float=0.2,max_frames:int=6000):
         detections=_nms(detections)
         active=[]; matched=set(); timestamp=current/fps
         for d in detections:
-            box=d["bbox"]; best=None; score=0
+            box=d["bbox"]; x1,y1,x2,y2=box
+            cx,cy=(x1+x2)/2,(y1+y2)/2
+            bw,bh=max(1,x2-x1),max(1,y2-y1)
+            best=None; best_cost=1e9
+            # Associate against a short motion prediction, not IoU alone. This is
+            # especially important for the faster ball, which may move many pixels
+            # between sampled frames and have almost no overlapping boxes.
             for tid,prev in tracks.items():
-                if tid in matched or prev["class"]!=d["class"] or timestamp-last_seen.get(tid,-99)>1.2: continue
-                val=_iou(box,prev["bbox"])
-                if val>score: best,score=tid,val
-            if best is None or score<0.04:
+                gap=timestamp-last_seen.get(tid,-99)
+                if tid in matched or prev["class"]!=d["class"] or gap<=0 or gap>1.2: continue
+                pcx,pcy=prev["center"]
+                pvx,pvy=prev.get("velocity",(0.0,0.0))
+                predicted=(pcx+pvx*gap,pcy+pvy*gap)
+                distance=float(np.hypot(cx-predicted[0],cy-predicted[1]))
+                diag=max(12.0,float(np.hypot(bw,bh)),float(np.hypot(prev["bbox"][2]-prev["bbox"][0],prev["bbox"][3]-prev["bbox"][1])))
+                # Allow faster movement for the ball while still rejecting distant
+                # unrelated circles; player association favours body-shape continuity.
+                limit= max(34.0,diag*2.8) if d["class"]=="ball" else max(26.0,diag*1.45)
+                if distance>limit: continue
+                old_box=prev["bbox"]
+                old_area=max(1,(old_box[2]-old_box[0])*(old_box[3]-old_box[1]))
+                area_ratio=max(1.0,(bw*bh)/old_area,old_area/(bw*bh))
+                shape_penalty=min(1.0,abs((bw/bh)-(old_box[2]-old_box[0])/max(1,old_box[3]-old_box[1])))
+                cost=distance/limit + 0.18*min(2.0,area_ratio-1.0) + 0.12*shape_penalty - 0.12*_iou(box,old_box)
+                if cost<best_cost:
+                    best,best_cost=tid,cost
+            if best is None or best_cost>1.05:
                 best=next_id; next_id+=1
-            matched.add(best); tracks[best]={"class":d["class"],"bbox":box}; last_seen[best]=timestamp
-            x1,y1,x2,y2=box
-            d["track_id"]=best; d["center"]=[round((x1+x2)/2,1),round((y1+y2)/2,1)]
+                velocity=(0.0,0.0)
+            else:
+                prev=tracks[best]; dt=max(0.001,timestamp-last_seen[best])
+                measured=((cx-prev["center"][0])/dt,(cy-prev["center"][1])/dt)
+                old_velocity=prev.get("velocity",(0.0,0.0))
+                velocity=(0.55*old_velocity[0]+0.45*measured[0],0.55*old_velocity[1]+0.45*measured[1])
+            matched.add(best)
+            tracks[best]={"class":d["class"],"bbox":box,"center":(cx,cy),"velocity":velocity}
+            last_seen[best]=timestamp
+            d["track_id"]=best; d["center"]=[round(cx,1),round(cy,1)]
+            d["track_velocity_pixels_per_second"]=[round(velocity[0],1),round(velocity[1],1)]
             active.append(d)
         frames.append({"t":round(timestamp,3),"width":int(frame.shape[1]),"height":int(frame.shape[0]),"detections":active})
         sampled+=1
