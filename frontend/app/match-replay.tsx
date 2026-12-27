@@ -23,25 +23,38 @@ function makeNumberTexture(number: number, color: string) {
 function makePlayer(id: number) {
   const root = new THREE.Group();
   const lightKit = id % 2 === 0;
-  const shirt = new THREE.MeshStandardMaterial({ color: lightKit ? "#cbd0d2" : "#747c83", roughness: .82, metalness: .05 });
-  const trim = new THREE.MeshStandardMaterial({ color: lightKit ? "#737c82" : "#e3e6e7", roughness: .75 });
-  const skin = new THREE.MeshStandardMaterial({ color: "#b9b8b4", roughness: .9 });
-  const shorts = new THREE.MeshStandardMaterial({ color: "#454b50", roughness: .9 });
-  const boots = new THREE.MeshStandardMaterial({ color: "#202326", roughness: .72 });
-  const torso = new THREE.Mesh(new THREE.BoxGeometry(.92, 1.08, .48), shirt); torso.position.y = 1.85; root.add(torso);
-  const numberMat = new THREE.MeshBasicMaterial({ map: makeNumberTexture(id, lightKit ? "#4a5157" : "#f0f2f2"), transparent: true, side: THREE.DoubleSide, depthWrite: false });
-  const number = new THREE.Mesh(new THREE.PlaneGeometry(.35, .35), numberMat); number.position.set(0, 1.91, .247); root.add(number);
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(.13,.13,.18,8),skin); neck.position.y=2.46; root.add(neck);
-  const head = new THREE.Mesh(new THREE.BoxGeometry(.58,.58,.55),skin); head.position.y=2.82; root.add(head);
-  const hair = new THREE.Mesh(new THREE.BoxGeometry(.6,.15,.57),boots); hair.position.set(0,3.14,0); root.add(hair);
-  const leftArm = new THREE.Group(); leftArm.position.set(-.57,2.25,0); root.add(leftArm);
-  const rightArm = new THREE.Group(); rightArm.position.set(.57,2.25,0); root.add(rightArm);
-  for (const arm of [leftArm,rightArm]) { const upper=new THREE.Mesh(new THREE.BoxGeometry(.25,.65,.28),shirt); upper.position.y=-.29; arm.add(upper); const hand=new THREE.Mesh(new THREE.BoxGeometry(.23,.22,.24),skin); hand.position.y=-.67; arm.add(hand); }
-  const leftLeg = new THREE.Group(); leftLeg.position.set(-.23,1.3,0); root.add(leftLeg);
-  const rightLeg = new THREE.Group(); rightLeg.position.set(.23,1.3,0); root.add(rightLeg);
-  for (const leg of [leftLeg,rightLeg]) { const thigh=new THREE.Mesh(new THREE.BoxGeometry(.34,.67,.37),shorts); thigh.position.y=-.34; leg.add(thigh); const shin=new THREE.Mesh(new THREE.BoxGeometry(.29,.48,.32),trim); shin.position.set(0,-.88,.015); leg.add(shin); const foot=new THREE.Mesh(new THREE.BoxGeometry(.34,.18,.52),boots); foot.position.set(0,-1.16,.1); leg.add(foot); }
-  const shadow = new THREE.Mesh(new THREE.CircleGeometry(.62,20),new THREE.MeshBasicMaterial({color:"#000000",transparent:true,opacity:.25})); shadow.rotation.x=-Math.PI/2; shadow.position.y=.015; root.add(shadow);
-  root.userData = { leftArm,rightArm,leftLeg,rightLeg, torso, number, id };
+  const shirt = new THREE.MeshStandardMaterial({ color: lightKit ? "#d7dcde" : "#737b82", roughness: .72, metalness: .02 });
+  const trim = new THREE.MeshStandardMaterial({ color: lightKit ? "#778087" : "#e7eaeb", roughness: .76 });
+  const skin = new THREE.MeshStandardMaterial({ color: "#b9b8b4", roughness: .88 });
+  const shorts = new THREE.MeshStandardMaterial({ color: "#454b50", roughness: .86 });
+  const boots = new THREE.MeshStandardMaterial({ color: "#202326", roughness: .7 });
+  const capsule=(radius:number,length:number,material:THREE.Material)=>new THREE.Mesh(new THREE.CapsuleGeometry(radius,length,5,12),material);
+  const torso=capsule(.34,.55,shirt);torso.scale.set(1.04,1.08,.72);torso.position.y=1.88;root.add(torso);
+  const numberMat=new THREE.MeshBasicMaterial({map:makeNumberTexture(id,lightKit?"#4a5157":"#f0f2f2"),transparent:true,side:THREE.DoubleSide,depthWrite:false});
+  const number=new THREE.Mesh(new THREE.PlaneGeometry(.31,.34),numberMat);number.position.set(0,1.93,.255);root.add(number);
+  const neck=new THREE.Mesh(new THREE.CylinderGeometry(.105,.12,.18,12),skin);neck.position.y=2.43;root.add(neck);
+  const head=new THREE.Mesh(new THREE.SphereGeometry(.255,24,18),skin);head.scale.set(1,1.12,.94);head.position.y=2.72;root.add(head);
+  const hair=new THREE.Mesh(new THREE.SphereGeometry(.26,20,12,0,Math.PI*2,0,Math.PI*.48),boots);hair.scale.set(1.02,.62,1);hair.position.set(0,2.84,0);root.add(hair);
+  const makeArm=(side:number)=>{
+    const shoulder=new THREE.Group();shoulder.position.set(side*.39,2.22,0);root.add(shoulder);
+    const upper=capsule(.115,.38,shirt);upper.position.y=-.27;shoulder.add(upper);
+    const elbow=new THREE.Group();elbow.position.y=-.52;shoulder.add(elbow);
+    const forearm=capsule(.092,.34,skin);forearm.position.y=-.22;elbow.add(forearm);
+    const hand=new THREE.Mesh(new THREE.SphereGeometry(.095,12,10),skin);hand.position.y=-.43;elbow.add(hand);
+    return {shoulder,elbow};
+  };
+  const leftArm=makeArm(-1),rightArm=makeArm(1);
+  const makeLeg=(side:number)=>{
+    const hip=new THREE.Group();hip.position.set(side*.17,1.36,0);root.add(hip);
+    const upper=capsule(.16,.43,shorts);upper.position.y=-.29;hip.add(upper);
+    const knee=new THREE.Group();knee.position.y=-.56;hip.add(knee);
+    const lower=capsule(.105,.43,trim);lower.position.y=-.28;knee.add(lower);
+    const foot=new THREE.Mesh(new THREE.CapsuleGeometry(.105,.25,4,10),boots);foot.rotation.x=Math.PI/2;foot.scale.set(1,.75,1.25);foot.position.set(0,-.54,.12);knee.add(foot);
+    return {hip,knee};
+  };
+  const leftLeg=makeLeg(-1),rightLeg=makeLeg(1);
+  const shadow=new THREE.Mesh(new THREE.CircleGeometry(.52,24),new THREE.MeshBasicMaterial({color:"#000000",transparent:true,opacity:.22}));shadow.rotation.x=-Math.PI/2;shadow.position.y=.015;root.add(shadow);
+  root.userData={leftArm:leftArm.shoulder,rightArm:rightArm.shoulder,leftElbow:leftArm.elbow,rightElbow:rightArm.elbow,leftLeg:leftLeg.hip,rightLeg:rightLeg.hip,leftKnee:leftLeg.knee,rightKnee:rightLeg.knee,torso,number,id};
   return root;
 }
 
@@ -66,8 +79,34 @@ export default function MatchReplay({ matchId, playbackUrl, homeTeam, awayTeam }
   const [varMessage,setVarMessage] = useState("");
   const [saving,setSaving] = useState(false);
   const [ballTrackingLabel,setBallTrackingLabel] = useState("Waiting for tracking");
+  const [testMode,setTestMode] = useState(false);
 
   useEffect(()=>{ trackingRef.current=tracking; },[tracking]);
+  const startTestMatch=useCallback(()=>{
+    const frames:Frame[]=[];
+    const durationSeconds=42;
+    for(let step=0;step<=durationSeconds*5;step++){
+      const t=step/5;
+      const detections:Detection[]=[];
+      for(let id=1;id<=22;id++){
+        const home=id<=11;
+        const n=(id-1)%11;
+        const lane=n===0?0:(n%4-1.5)*.105;
+        const baseX=home?520+(n%4)*115:1400-(n%4)*115;
+        const baseY= n===0?540:250+Math.floor((n-1)/4)*230+(n%2)*28;
+        const attack=(home?1:-1)*(t*5.2+Math.sin(t*.7+n)*36);
+        const x=Math.max(120,Math.min(1800,baseX+attack+Math.sin(t*.55+n*1.8)*95));
+        const y=Math.max(90,Math.min(990,baseY+Math.cos(t*.62+n)*75+lane*300));
+        detections.push({class:"player",track_id:id,bbox:[x-22,y-48,x+22,y+48],center:[x,y],confidence:.98,method:"TEST SIMULATION"});
+      }
+      const bx=960+Math.sin(t*.72)*490+Math.sin(t*1.9)*95;
+      const by=540+Math.sin(t*.48)*300+Math.cos(t*1.45)*55;
+      detections.push({class:"ball",track_id:99,bbox:[bx-12,by-12,bx+12,by+12],center:[bx,by],confidence:.99,method:"TEST SIMULATION"});
+      frames.push({t:Math.round(t*1000)/1000,width:1920,height:1080,detections});
+    }
+    const data:Tracking={frames,frames_analysed:frames.length,video_duration_seconds:durationSeconds,sample_interval_seconds:.2,ball_detection_count:frames.length,player_detection_count:frames.length*22,model:"BCL TEST MATCH SIMULATOR · synthetic tracking data",frames_truncated:false};
+    setTestMode(true);setTracking(data);setDuration(durationSeconds);setTime(0);setPlaying(true);setError("");setBallTrackingLabel("TEST SIMULATION · BALL TRACKED");
+  },[]);
   useEffect(()=>{
     let alive=true; setError(""); setTracking(null); setTime(0); setDuration(0); setPlaying(false);
     Promise.all([
@@ -95,9 +134,7 @@ export default function MatchReplay({ matchId, playbackUrl, homeTeam, awayTeam }
     addLine([new THREE.Vector3(0,y,-56),new THREE.Vector3(0,y,56)]);
     const circlePts=Array.from({length:65},(_,i)=>new THREE.Vector3(Math.cos(i/64*Math.PI*2)*9,y,Math.sin(i/64*Math.PI*2)*9));addLine(circlePts);
     for(const z of [-56,56]){addLine([new THREE.Vector3(-20,y,z),new THREE.Vector3(-20,y,z+(z<0?15:-15)),new THREE.Vector3(20,y,z+(z<0?15:-15)),new THREE.Vector3(20,y,z)]);addLine([new THREE.Vector3(-9,y,z),new THREE.Vector3(-9,y,z+(z<0?5:-5)),new THREE.Vector3(9,y,z+(z<0?5:-5)),new THREE.Vector3(9,y,z)]);}
-    // Simplified stadium seating and floodlight towers give the replay a consistent 3D environment.
-    for(const side of [-1,1])for(let tier=0;tier<4;tier++){const stand=new THREE.Mesh(new THREE.BoxGeometry(17,2.2,120),new THREE.MeshStandardMaterial({color:tier%2?"#30363a":"#252b2f",roughness:.9}));stand.position.set(side*(43+tier*4),2+tier*2.3,0);scene.add(stand);}
-    for(const x of [-1,1])for(const z of [-1,1]){const pole=new THREE.Mesh(new THREE.CylinderGeometry(.18,.25,25,8),new THREE.MeshStandardMaterial({color:"#5b6265",metalness:.4,roughness:.6}));pole.position.set(x*54,12.5,z*65);scene.add(pole);const lamp=new THREE.PointLight("#e9f0f5",28,65,2);lamp.position.set(x*54,25,z*65);scene.add(lamp);}
+    // Clean analysis environment: no stadium stands or floodlight towers.
     const players=new Map<number,THREE.Group>();
     const ball=new THREE.Mesh(new THREE.SphereGeometry(.9,32,24),new THREE.MeshStandardMaterial({color:"#ff7a18",emissive:"#b83b00",emissiveIntensity:1.5,roughness:.24,metalness:.02,transparent:true,opacity:1}));ball.castShadow=true;scene.add(ball);
     const seamMat=new THREE.MeshBasicMaterial({color:"#fff4d6"});for(let i=0;i<3;i++){const seam=new THREE.Mesh(new THREE.TorusGeometry(.91,.022,6,40),seamMat);seam.rotation.set(i*.9,i*1.2,0);ball.add(seam);}
@@ -142,16 +179,27 @@ export default function MatchReplay({ matchId, playbackUrl, homeTeam, awayTeam }
       model.visible=fresh;
       if(!fresh)return;
       const width=Math.max(1,a.w),height=Math.max(1,a.h);
-      model.position.set((px/width-.5)*66,0,(py/height-.5)*104);
+      const targetX=(px/width-.5)*66,targetZ=(py/height-.5)*104;
+      model.position.x=THREE.MathUtils.lerp(model.position.x,targetX,.48);
+      model.position.z=THREE.MathUtils.lerp(model.position.z,targetZ,.48);
       const dx=b.d.center[0]-a.d.center[0],dz=b.d.center[1]-a.d.center[1];
       const speed=gap>0?Math.hypot(dx,dz)/gap:0;
-      if(speed>2)model.rotation.y=Math.atan2(dx,dz);
-      // Interpolate positions between sampled frames and scale the procedural
-      // gait to observed image-space movement instead of making every player run.
-      const phase=time*(Math.min(15,3+speed*.045))+id*1.7;const amplitude=Math.min(.62,Math.max(.04,speed*.012));const u=model.userData;
-      u.leftArm.rotation.x=Math.sin(phase)*amplitude*.78;u.rightArm.rotation.x=-Math.sin(phase)*amplitude*.78;
-      u.leftLeg.rotation.x=-Math.sin(phase)*amplitude;u.rightLeg.rotation.x=Math.sin(phase)*amplitude;
-      model.position.y=Math.abs(Math.sin(phase*2))*Math.min(.055,amplitude*.07);
+      if(speed>2){const facing=Math.atan2(dx,dz);model.rotation.y+=Math.atan2(Math.sin(facing-model.rotation.y),Math.cos(facing-model.rotation.y))*.28;}
+      const phase=time*(Math.min(22,5+speed*.085))+id*1.7;
+      const moving=Math.min(1,Math.max(.12,speed/115));
+      const stride=(.12+moving*.42);
+      const u=model.userData;
+      u.leftArm.rotation.x=Math.sin(phase+Math.PI)*stride*.72;
+      u.rightArm.rotation.x=Math.sin(phase)*stride*.72;
+      u.leftElbow.rotation.x=-.18-Math.max(0,Math.sin(phase+Math.PI))*.3;
+      u.rightElbow.rotation.x=-.18-Math.max(0,Math.sin(phase))*.3;
+      u.leftLeg.rotation.x=Math.sin(phase+Math.PI)*stride;
+      u.rightLeg.rotation.x=Math.sin(phase)*stride;
+      u.leftKnee.rotation.x=Math.max(0,Math.sin(phase+Math.PI))*.72;
+      u.rightKnee.rotation.x=Math.max(0,Math.sin(phase))*.72;
+      u.torso.rotation.x=Math.sin(phase)*.035*moving;
+      u.torso.rotation.z=Math.sin(phase*.5)*.025;
+      model.position.y=Math.abs(Math.sin(phase*2))*.045*moving;
       visible.add(id);
     });
     const found=current.detections.find(d=>d.class==="ball");
@@ -170,11 +218,15 @@ export default function MatchReplay({ matchId, playbackUrl, homeTeam, awayTeam }
     else engine.trail.visible=false;
   },[tracking,time,ballTrail]);
 
-  useEffect(()=>{const v=videoRef.current;if(!v)return;if(playing)v.play().catch(()=>setPlaying(false));else v.pause();},[playing,playbackUrl]);
-  useEffect(()=>{const v=videoRef.current;if(v&&Math.abs(v.currentTime-time)>.22)v.currentTime=time;},[time]);
-  useEffect(()=>{if(!playing)return;let raf=0;const tick=()=>{const v=videoRef.current;if(v){setTime(v.currentTime);if(v.ended)setPlaying(false);}raf=requestAnimationFrame(tick);};raf=requestAnimationFrame(tick);return()=>cancelAnimationFrame(raf);},[playing]);
+  useEffect(()=>{const v=videoRef.current;if(!v)return;if(testMode){v.pause();return;}if(playing)v.play().catch(()=>setPlaying(false));else v.pause();},[playing,playbackUrl,testMode]);
+  useEffect(()=>{const v=videoRef.current;if(!testMode&&v&&Math.abs(v.currentTime-time)>.22)v.currentTime=time;},[time,testMode]);
+  useEffect(()=>{if(!playing)return;
+    if(testMode){const timer=window.setInterval(()=>setTime(current=>{if(current>=duration){setPlaying(false);return duration;}return Math.min(duration,current+.08);}),80);return()=>window.clearInterval(timer);}
+    let raf=0;const tick=()=>{const v=videoRef.current;if(v){setTime(v.currentTime);if(v.ended)setPlaying(false);}raf=requestAnimationFrame(tick);};raf=requestAnimationFrame(tick);return()=>cancelAnimationFrame(raf);
+  },[playing,testMode,duration]);
   const seek=useCallback((t:number)=>{const v=videoRef.current;const next=Math.max(0,Math.min(duration||Number.MAX_SAFE_INTEGER,t));if(v)v.currentTime=next;setTime(next);},[duration]);
-  const setPreset=(preset:string)=>{setCameraPreset(preset);const e=engineRef.current;if(!e)return;const positions:Record<string,[number,number,number]>={"Broadcast side":[128,78,0],"Overhead full pitch":[0,166,0.1]};const p=positions[preset]||positions["Broadcast side"];e.camera.position.set(...p);e.controls.target.set(0,0,0);e.controls.update();};
+  const setPreset=(preset:string)=>{setCameraPreset(preset);const e=engineRef.current;if(!e)return;const positions:Record<string,[number,number,number]>={"Broadcast side":[112,58,0],"Overhead full pitch":[0,145,0.1]};const p=positions[preset]||positions["Broadcast side"];e.camera.position.set(...p);e.controls.target.set(0,0,0);e.controls.update();};
+  const zoomCamera=(direction:"in"|"out")=>{const e=engineRef.current;if(!e)return;if(direction==="in")e.controls.dollyIn(1.22);else e.controls.dollyOut(1.22);e.controls.update();};
   const stamp=(s:number)=>Math.floor(s/60)+":"+String(Math.floor(s%60)).padStart(2,"0");
   const mapFrame=tracking?.frames.reduce<Frame|null>((best,frame)=>frame.t<=time?frame:best,null) || tracking?.frames[0] || null;
   const mapPlayers=mapFrame?.detections.filter(d=>d.class==="player") || [];
@@ -190,14 +242,14 @@ export default function MatchReplay({ matchId, playbackUrl, homeTeam, awayTeam }
     {error&&<div role="alert" style={{...panel,color:"#ffb4a9"}}>{error}</div>}
     <div style={{display:"grid",gridTemplateColumns:"minmax(0,1fr)",gap:12,alignItems:"start"}}>
       <div style={{...panel,order:2}}>
-        <div style={{display:"flex",justifyContent:"space-between",gap:8,flexWrap:"wrap",alignItems:"center",marginBottom:9}}><b style={{fontSize:12}}>ORIGINAL MATCH VIDEO · SEPARATE SOURCE</b><span style={{fontSize:10,color:"#929b94"}}>Source footage</span></div>
-        <video ref={videoRef} key={playbackUrl} src={playbackUrl} controls playsInline preload="metadata" onLoadedMetadata={e=>{setDuration(e.currentTarget.duration||duration);}} onPlay={()=>setPlaying(true)} onPause={()=>setPlaying(false)} onSeeked={e=>setTime(e.currentTarget.currentTime)} onTimeUpdate={e=>{if(!playing)setTime(e.currentTarget.currentTime);}} style={{width:"100%",aspectRatio:"16/9",background:"#000",borderRadius:9,display:"block"}}/>
+        <div style={{display:"flex",justifyContent:"space-between",gap:8,flexWrap:"wrap",alignItems:"center",marginBottom:9}}><b style={{fontSize:12}}>ORIGINAL MATCH VIDEO · SEPARATE SOURCE</b><span style={{fontSize:10,color:"#929b94"}}>{testMode?"Test simulation active":"Source footage"}</span></div>
+        {testMode?<div style={{aspectRatio:"16/9",background:"#090d0c",borderRadius:9,display:"grid",placeItems:"center",color:"#dce4dc",textAlign:"center",padding:20}}><div><b style={{fontSize:18,color:"#b7f36b"}}>BCL TEST MATCH</b><div style={{fontSize:12,marginTop:8}}>Synthetic match simulation · not real match footage</div><div style={{fontSize:11,color:"#929b94",marginTop:5}}>Use the synchronized timeline and play controls to inspect the 3D simulation.</div></div></div>:<video ref={videoRef} key={playbackUrl} src={playbackUrl} controls playsInline preload="metadata" onLoadedMetadata={e=>{setDuration(e.currentTarget.duration||duration);}} onPlay={()=>setPlaying(true)} onPause={()=>setPlaying(false)} onSeeked={e=>setTime(e.currentTarget.currentTime)} onTimeUpdate={e=>{if(!playing)setTime(e.currentTarget.currentTime);}} style={{width:"100%",aspectRatio:"16/9",background:"#000",borderRadius:9,display:"block"}}/>}
       </div>
       <div style={{...panel,order:1}}>
         <div style={{display:"flex",justifyContent:"space-between",gap:8,alignItems:"center",flexWrap:"wrap",marginBottom:9}}><b style={{fontSize:15}}>3D MATCH REPLAY · FULL PITCH</b><span style={{fontSize:10,color:"#929b94"}}>Synchronized view</span></div>
         <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,flexWrap:"wrap",marginBottom:9}}><span style={{fontSize:10,color:"#ff9a43",fontWeight:900,letterSpacing:1}}>{ballTrackingLabel}</span><button style={button} onClick={()=>{const target=mountRef.current?.parentElement?.parentElement;if(target?.requestFullscreen)target.requestFullscreen();}}>Full screen</button></div>
         <div style={{position:"relative",width:"100%"}}><div ref={mountRef} style={{width:"100%",height:"min(78vh,900px)",minHeight:560,borderRadius:9,overflow:"hidden",background:"#090d0c",border:"1px solid #303a32"}}/><div style={{position:"absolute",right:10,top:10,width:142,height:222,background:"rgba(7,12,9,.9)",border:"1px solid #7b897e",borderRadius:9,padding:8,pointerEvents:"none",boxShadow:"0 5px 20px #0008"}}><div style={{fontSize:9,fontWeight:800,letterSpacing:1,color:"#dce4dc",marginBottom:6}}>POSITION MAP</div><div style={{position:"relative",height:184,background:"#294333",border:"1px solid #aebbb0",borderRadius:4,overflow:"hidden"}}><div style={{position:"absolute",left:"50%",top:0,bottom:0,borderLeft:"1px solid #aebbb0"}}/><div style={{position:"absolute",left:"50%",top:"50%",width:56,height:56,border:"1px solid #aebbb0",borderRadius:"50%",transform:"translate(-50%,-50%)"}}/>{mapPlayers.map(d=><span key={d.track_id} style={{position:"absolute",left:(Math.max(0,Math.min(1,d.center[0]/Math.max(1,mapFrame?.width||1)))*100)+"%",top:(Math.max(0,Math.min(1,d.center[1]/Math.max(1,mapFrame?.height||1)))*100)+"%",width:7,height:7,borderRadius:"50%",background:d.track_id%2===0?"#e7e9e8":"#8d9697",border:"1px solid #101512",transform:"translate(-50%,-50%)"}}/>)}{mapBall&&<span style={{position:"absolute",left:(mapBall.center[0]/Math.max(1,mapFrame?.width||1)*100)+"%",top:(mapBall.center[1]/Math.max(1,mapFrame?.height||1)*100)+"%",width:8,height:8,borderRadius:"50%",background:"#b7f36b",border:"1px solid #101512",transform:"translate(-50%,-50%)"}}/>}</div><div style={{fontSize:8,color:"#c4ccc5",marginTop:5}}>{mapPlayers.length} players · {mapBall?"Ball detected":"No ball detected"}</div></div></div>
-        <div style={{display:"flex",gap:6,flexWrap:"wrap",marginTop:9}}>{["Broadcast side","Overhead full pitch"].map(p=><button key={p} onClick={()=>setPreset(p)} style={{...button,borderColor:cameraPreset===p?"#b7f36b":"#3a493d",color:cameraPreset===p?"#b7f36b":"#e9eee9"}}>{p}</button>)}</div>
+        <div style={{display:"flex",gap:6,flexWrap:"wrap",marginTop:9}}>{["Broadcast side","Overhead full pitch"].map(p=><button key={p} onClick={()=>setPreset(p)} style={{...button,borderColor:cameraPreset===p?"#b7f36b":"#3a493d",color:cameraPreset===p?"#b7f36b":"#e9eee9"}}>{p}</button>)}<button style={button} onClick={()=>zoomCamera("in")}>Zoom +</button><button style={button} onClick={()=>zoomCamera("out")}>Zoom −</button><button style={button} onClick={startTestMatch}>Test match</button>{testMode&&<button style={button} onClick={()=>{setTestMode(false);setPlaying(false);setTracking(null);setRefreshToken(v=>v+1);}}>Exit test</button>}</div>
         <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap",marginTop:9}}><button style={lime} onClick={()=>setPlaying(v=>!v)}>{playing?"Pause":"Play"}</button><button style={button} onClick={()=>seek(time-3)}>−3s</button><button style={button} onClick={()=>seek(time+3)}>+3s</button><label style={{fontSize:11,color:"#c4ccc5",display:"flex",gap:5,alignItems:"center"}}><input type="checkbox" checked={ballTrail} onChange={e=>setBallTrail(e.target.checked)}/> Ball trail</label></div>
         <input aria-label="Synchronized match timeline" type="range" min="0" max={Math.max(1,duration)} step=".04" value={Math.min(time,duration||1)} onChange={e=>seek(Number(e.target.value))} style={{width:"100%",marginTop:11,accentColor:"#b7f36b"}}/>
         <div style={{display:"flex",justifyContent:"space-between",fontSize:10,color:"#929b94"}}><span>{stamp(time)}</span><span>{stamp(duration)}</span></div>
