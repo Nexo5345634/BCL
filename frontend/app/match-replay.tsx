@@ -122,22 +122,36 @@ export default function MatchReplay({ matchId, playbackUrl, homeTeam, awayTeam }
     const engine=engineRef.current; if(!engine||!tracking)return;
     const frames=tracking.frames; if(!frames.length)return;
     let index=frames.findIndex(f=>f.t>=time);if(index<0)index=frames.length-1;
-    const current=frames[index]; const visible=new Set<number>();
-    current.detections.filter(d=>d.class==="player").forEach(d=>{
-      visible.add(d.track_id);const model=engine.players.get(d.track_id);if(!model)return;
-      const x=(d.center[0]/Math.max(1,current.width)-.5)*66;
-      const z=(d.center[1]/Math.max(1,current.height)-.5)*104;
-      model.position.set(x,0,z);
-      // Estimate facing from adjacent observations of this same visual track.
-      const later=frames.slice(index+1).find(f=>f.detections.some(v=>v.class==="player"&&v.track_id===d.track_id));
-      const earlier=frames.slice(0,index).reverse().find(f=>f.detections.some(v=>v.class==="player"&&v.track_id===d.track_id));
-      if(later&&earlier){const a=earlier.detections.find(v=>v.class==="player"&&v.track_id===d.track_id)!;const b=later.detections.find(v=>v.class==="player"&&v.track_id===d.track_id)!;const dx=b.center[0]-a.center[0],dz=b.center[1]-a.center[1];if(Math.hypot(dx,dz)>2)model.rotation.y=Math.atan2(dx,dz);}
-      const phase=time*8+d.track_id*1.7;const u=model.userData;
-      u.leftArm.rotation.x=Math.sin(phase)*.52;u.rightArm.rotation.x=-Math.sin(phase)*.52;
-      u.leftLeg.rotation.x=-Math.sin(phase)*.62;u.rightLeg.rotation.x=Math.sin(phase)*.62;
-      model.position.y=Math.abs(Math.sin(phase*2))*.035;
+    const visible=new Set<number>();
+    engine.players.forEach((model,id)=>{
+      const observations=frames.flatMap(f=>{const d=f.detections.find(v=>v.class==="player"&&v.track_id===id);return d?[{t:f.t,d,w:f.width,h:f.height}]:[];});
+      let before:typeof observations[number]|undefined,after:typeof observations[number]|undefined;
+      for(const o of observations){if(o.t<=time)before=o;if(o.t>=time){after=o;break;}}
+      if(!before&&!after){model.visible=false;return;}
+      const a=before||after!,b=after||before!;
+      const gap=Math.max(0,b.t-a.t);
+      let px=a.d.center[0],py=a.d.center[1];
+      if(gap>0 && gap<=1.2){const ratio=Math.max(0,Math.min(1,(time-a.t)/gap));px=a.d.center[0]+(b.d.center[0]-a.d.center[0])*ratio;py=a.d.center[1]+(b.d.center[1]-a.d.center[1])*ratio;}
+      else if(!after && before && time-before.t<=.55 && observations.length>1){
+        const prev=observations.filter(o=>o.t<before!.t).slice(-1)[0];
+        if(prev){const dt=Math.max(.001,before.t-prev.t),age=time-before.t;px+=((before.d.center[0]-prev.d.center[0])/dt)*age;py+=((before.d.center[1]-prev.d.center[1])/dt)*age;}
+      }
+      const fresh=Math.min(Math.abs(time-a.t),Math.abs(b.t-time))<=.65;
+      model.visible=fresh;
+      if(!fresh)return;
+      const width=Math.max(1,a.w),height=Math.max(1,a.h);
+      model.position.set((px/width-.5)*66,0,(py/height-.5)*104);
+      const dx=b.d.center[0]-a.d.center[0],dz=b.d.center[1]-a.d.center[1];
+      const speed=gap>0?Math.hypot(dx,dz)/gap:0;
+      if(speed>2)model.rotation.y=Math.atan2(dx,dz);
+      // Interpolate positions between sampled frames and scale the procedural
+      // gait to observed image-space movement instead of making every player run.
+      const phase=time*(Math.min(15,3+speed*.045))+id*1.7;const amplitude=Math.min(.62,Math.max(.04,speed*.012));const u=model.userData;
+      u.leftArm.rotation.x=Math.sin(phase)*amplitude*.78;u.rightArm.rotation.x=-Math.sin(phase)*amplitude*.78;
+      u.leftLeg.rotation.x=-Math.sin(phase)*amplitude;u.rightLeg.rotation.x=Math.sin(phase)*amplitude;
+      model.position.y=Math.abs(Math.sin(phase*2))*Math.min(.055,amplitude*.07);
+      visible.add(id);
     });
-    engine.players.forEach((model,id)=>{model.visible=visible.has(id);});
     const found=current.detections.find(d=>d.class==="ball");
     const ballMaterial=engine.ball.material as THREE.MeshStandardMaterial;
     const ballSamples=frames.slice(0,index+1).flatMap(f=>f.detections.filter(d=>d.class==="ball").map(d=>({t:f.t,x:d.center[0],y:d.center[1],w:f.width,h:f.height,confidence:d.confidence}))).slice(-3);
