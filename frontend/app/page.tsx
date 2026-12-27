@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
-import { Activity, BarChart3, CalendarDays, Film, LayoutDashboard, Loader2, RefreshCw, ShieldCheck, UploadCloud, Users, UserRound } from "lucide-react";
+import { Activity, AlertTriangle, BarChart3, CalendarDays, Camera, Film, LayoutDashboard, Loader2, RefreshCw, ShieldCheck, UploadCloud, Users, UserRound, Video } from "lucide-react";
 
 type Section = "Overview" | "Matches" | "Teams" | "Players" | "Analysis";
 type Match = { id: string; title: string; home_team: string; away_team: string; played_at: string | null; status: string; created_at: string };
@@ -174,18 +174,7 @@ export default function Home() {
         <form onSubmit={submitPlayer} style={{ ...panel, display: "grid", gap: 12 }}><h2 style={{ fontSize: 17, margin: 0 }}>Add a player</h2><input required value={playerName} onChange={e => setPlayerName(e.target.value)} placeholder="Player name" style={field} /><select value={playerTeam} onChange={e => setPlayerTeam(e.target.value)} style={field}><option value="">Unassigned team</option>{teams.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select><input value={playerPosition} onChange={e => setPlayerPosition(e.target.value)} placeholder="Position (optional)" style={field} /><input type="number" min="1" max="99" value={playerNumber} onChange={e => setPlayerNumber(e.target.value)} placeholder="Shirt number (optional)" style={field} /><button style={button}>Save player</button></form>
       </div>}
 
-      {section === "Analysis" && <div style={{ display: "grid", gap: 16 }}>
-        <div style={panel}><h2 style={{ margin: "0 0 8px", fontSize: 18 }}>Analysis capabilities</h2><p className="muted" style={{ fontSize: 13, marginTop: 0 }}>This panel reports what the connected backend can actually do.</p>
-          <Capability label="Video upload" ready={!!capabilities?.video_upload} />
-          <Capability label="Private video storage" ready={!!capabilities?.private_storage} />
-          <Capability label="Computer-vision processing worker" ready={!!capabilities?.computer_vision_worker} />
-          <Capability label="Player tracking" ready={capabilities?.player_tracking === "available"} />
-          <Capability label="Ball tracking" ready={capabilities?.ball_tracking === "available"} />
-          <Capability label="Event detection" ready={capabilities?.event_detection === "available"} />
-          <p className="muted" style={{ fontSize: 12, marginBottom: 0 }}>{capabilities?.note || "Connect the backend to load capability status."}</p>
-        </div>
-        <div style={{ ...panel, display: "flex", gap: 12, alignItems: "center" }}><ShieldCheck className="accent" size={20} /><div><b style={{ fontSize: 13 }}>No fabricated statistics</b><div className="muted" style={{ fontSize: 12, marginTop: 4 }}>Player ratings, heatmaps and match events will remain unavailable until validated processing is connected.</div></div></div>
-      </div>}
+      {section === "Analysis" && <MatchStudio players={players} teams={teams} capabilities={capabilities} />}
     </section>
   </main>;
 }
@@ -195,4 +184,79 @@ function Empty({ icon: Icon, title, detail }: { icon: typeof Film; title: string
 }
 function Capability({ label, ready }: { label: string; ready: boolean }) {
   return <div style={{ borderTop: "1px solid #252c27", padding: "13px 0", display: "flex", justifyContent: "space-between", gap: 12, fontSize: 13 }}><span>{label}</span><span style={{ color: ready ? "#b7f36b" : "#e3ad71" }}>{ready ? "Available" : "Not connected"}</span></div>;
+}
+
+
+function MatchStudio({ players, teams, capabilities }: { players: Player[]; teams: Team[]; capabilities: Capabilities | null }) {
+  const [camera, setCamera] = useState("Bird's-eye");
+  const [kitStyle, setKitStyle] = useState("Graphite");
+  const [pitchStyle, setPitchStyle] = useState("Night stadium");
+  const [selectedPlayer, setSelectedPlayer] = useState("");
+  const [incident, setIncident] = useState("Possible foul");
+  const [minute, setMinute] = useState("");
+  const [description, setDescription] = useState("");
+  const [decision, setDecision] = useState("Pending review");
+  const [incidents, setIncidents] = useState<{id:number;minute:string;type:string;description:string;decision:string}[]>([]);
+  const chosen = players.find(p => p.id === selectedPlayer) || players[0];
+  const kitColors: Record<string,string> = { Graphite: "#9aa1a0", "Black & grey": "#545b60", "White & silver": "#e4e7e5", "Classic colour": "#b7f36b" };
+  const pitchBg: Record<string,string> = { "Night stadium": "linear-gradient(135deg,#17251e,#243b2c)", "Monochrome": "linear-gradient(135deg,#282b2a,#414644)", "Bright broadcast": "linear-gradient(135deg,#28643e,#36804d)" };
+  const positions = players.slice(0,22).map((p,i) => ({...p, x: 17 + ((i*19)%66), y: 19 + ((i*13)%62)}));
+  const ready = capabilities?.player_tracking === "available";
+  return <div style={{display:"grid",gap:16}}>
+    <div style={{...panel,display:"flex",justifyContent:"space-between",alignItems:"center",gap:12,flexWrap:"wrap"}}>
+      <div><div style={{fontSize:11,letterSpacing:1.5,color:"#b7f36b"}}>BCL MATCH INTELLIGENCE</div><h2 style={{fontSize:20,margin:"6px 0 4px"}}>3D Tactical & VAR Studio</h2><div className="muted" style={{fontSize:12}}>Player profiles · pitch views · incident review · match analysis</div></div>
+      <span style={{fontSize:11,color:ready?"#b7f36b":"#e3ad71",border:"1px solid #394239",borderRadius:20,padding:"7px 10px"}}>{ready?"LIVE TRACKING CONNECTED":"TRACKING NOT CONNECTED"}</span>
+    </div>
+    <div style={{display:"grid",gridTemplateColumns:"minmax(0,1.7fr) minmax(250px,.8fr)",gap:16,alignItems:"start"}}>
+      <div style={{...panel,overflow:"hidden"}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:10,flexWrap:"wrap",marginBottom:14}}>
+          <div><b>TACTICAL VIEWER</b><div className="muted" style={{fontSize:11,marginTop:4}}>Illustrative player layout until tracking is connected</div></div>
+          <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>{["Bird's-eye","Broadcast","Touchline"].map(v=><button key={v} onClick={()=>setCamera(v)} style={{border:"1px solid #354039",borderRadius:7,padding:"7px 9px",background:camera===v?"#293629":"#0b0f0c",color:camera===v?"#b7f36b":"#b7c0b8",fontSize:11,cursor:"pointer"}}><Camera size={12} style={{verticalAlign:"middle",marginRight:5}}/>{v}</button>)}</div>
+        </div>
+        <div style={{height:390,display:"grid",placeItems:"center",background:"#090d0a",borderRadius:10,perspective:900,overflow:"hidden"}}>
+          <div style={{width:"88%",height:"82%",position:"relative",border:"2px solid #a4b4a6",borderRadius:4,background:pitchBg[pitchStyle],transform:camera==="Bird's-eye"?"rotateX(0deg) scale(1)":camera==="Broadcast"?"perspective(700px) rotateX(28deg) scale(1.05)":"perspective(700px) rotateX(48deg) scale(1.2)",transition:"transform .35s,background .35s",boxShadow:"0 25px 45px #0009"}}>
+            <div style={{position:"absolute",inset:"0 50%",borderLeft:"1px solid #a4b4a6"}}/>
+            <div style={{position:"absolute",width:85,height:85,border:"1px solid #a4b4a6",borderRadius:"50%",left:"calc(50% - 42px)",top:"calc(50% - 42px)"}}/>
+            <div style={{position:"absolute",left:"0",top:"25%",width:"13%",height:"50%",border:"1px solid #a4b4a6"}}/>
+            <div style={{position:"absolute",right:"0",top:"25%",width:"13%",height:"50%",border:"1px solid #a4b4a6"}}/>
+            {positions.map((p,i)=>{const selected=chosen?.id===p.id;const color=i<11?kitColors[kitStyle]:"#d45b59";return <button key={p.id} title={p.name} onClick={()=>setSelectedPlayer(p.id)} style={{position:"absolute",left:p.x+"%",top:p.y+"%",transform:"translate(-50%,-50%)",width:30,height:30,borderRadius:"50%",border:selected?"2px solid #fff":"1px solid #ffffff88",background:selected?"#b7f36b":color,color:selected?"#10150d":"#101310",fontSize:10,fontWeight:900,boxShadow:"0 3px 9px #0009",cursor:"pointer"}}>{p.shirt_number??i+1}</button>})}
+            <div style={{position:"absolute",left:"50%",top:"50%",width:8,height:8,borderRadius:"50%",background:"#f7f7f2",boxShadow:"0 0 10px white"}}/>
+          </div>
+        </div>
+        <div style={{display:"flex",gap:12,flexWrap:"wrap",alignItems:"center",marginTop:14}}>
+          <label className="muted" style={{fontSize:11}}>PLAYER KIT <select value={kitStyle} onChange={e=>setKitStyle(e.target.value)} style={{...field,width:135,padding:8,marginLeft:6}}>{Object.keys(kitColors).map(k=><option key={k}>{k}</option>)}</select></label>
+          <label className="muted" style={{fontSize:11}}>PITCH <select value={pitchStyle} onChange={e=>setPitchStyle(e.target.value)} style={{...field,width:145,padding:8,marginLeft:6}}>{Object.keys(pitchBg).map(k=><option key={k}>{k}</option>)}</select></label>
+        </div>
+      </div>
+      <div style={{display:"grid",gap:12}}>
+        <div style={panel}><div style={{fontSize:11,letterSpacing:1.3,color:"#b7f36b",marginBottom:12}}>PLAYER INSPECTOR</div>
+          {players.length===0?<div className="muted" style={{fontSize:12}}>Add players in the Players section to see their profiles here.</div>:<>
+            <select value={chosen?.id||""} onChange={e=>setSelectedPlayer(e.target.value)} style={field}>{players.map(p=><option key={p.id} value={p.id}>{p.shirt_number ? "#"+p.shirt_number+" " : ""}{p.name}</option>)}</select>
+            {chosen&&<div style={{marginTop:14}}>
+              <div style={{display:"flex",alignItems:"center",gap:12}}><div style={{width:52,height:60,borderRadius:9,background:kitColors[kitStyle],display:"grid",placeItems:"center",color:"#111",fontWeight:900,fontSize:20}}>{chosen.shirt_number??"—"}</div><div><b>{chosen.name}</b><div className="muted" style={{fontSize:12,marginTop:4}}>{teams.find(t=>t.id===chosen.team_id)?.name||"Unassigned"}</div><div className="muted" style={{fontSize:11,marginTop:3}}>{chosen.position||"Position not set"}</div></div></div>
+              <div className="muted" style={{fontSize:11,marginTop:14,lineHeight:1.6}}>Tracking metrics such as speed, distance, touches, passes, errors and heatmaps will appear here after real match processing is connected.</div>
+            </div>}
+          </>}
+        </div>
+        <div style={panel}><div style={{fontSize:11,letterSpacing:1.3,color:"#b7f36b",marginBottom:10}}>TRACKING DATA</div>
+          {["Player positions","Ball movement","Pass map & completion","Speed & distance","Mistakes & turnovers","Team shape & spacing"].map(label=><div key={label} style={{display:"flex",justifyContent:"space-between",padding:"9px 0",borderTop:"1px solid #252c27",fontSize:12}}><span>{label}</span><span style={{color:"#e3ad71"}}>Awaiting tracking</span></div>)}
+        </div>
+      </div>
+    </div>
+    <div style={panel}>
+      <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:6}}><Video size={18} style={{color:"#b7f36b"}}/><h3 style={{margin:0,fontSize:17}}>VAR REVIEW CENTRE</h3></div>
+      <p className="muted" style={{fontSize:12,marginTop:0}}>Log and review incidents against match footage. This is a manual review log, not an official automated referee decision system.</p>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(150px,1fr))",gap:9,marginTop:14}}>
+        <select value={incident} onChange={e=>setIncident(e.target.value)} style={field}>{["Possible foul","Penalty check","Possible handball","Offside check","Goal-line check","Red-card review","Other incident"].map(v=><option key={v}>{v}</option>)}</select>
+        <input value={minute} onChange={e=>setMinute(e.target.value)} placeholder="Match time (e.g. 67:24)" style={field}/>
+        <select value={decision} onChange={e=>setDecision(e.target.value)} style={field}>{["Pending review","Decision stands","Decision overturned","Insufficient footage"].map(v=><option key={v}>{v}</option>)}</select>
+      </div>
+      <textarea value={description} onChange={e=>setDescription(e.target.value)} placeholder="Incident notes and evidence from the footage…" rows={2} style={{...field,marginTop:9,resize:"vertical"}}/>
+      <button onClick={()=>{if(!minute.trim())return;setIncidents(old=>[{id:Date.now(),minute:minute.trim(),type:incident,description:description.trim(),decision},...old]);setMinute("");setDescription("");setDecision("Pending review");}} style={{...button,marginTop:9}}>Add VAR incident</button>
+      <div style={{marginTop:16}}>
+        {incidents.length===0?<div className="muted" style={{fontSize:12,padding:"14px 0",borderTop:"1px solid #252c27"}}>No incidents logged in this session yet.</div>:incidents.map(item=><div key={item.id} style={{borderTop:"1px solid #252c27",padding:"12px 0",display:"grid",gridTemplateColumns:"65px minmax(0,1fr) auto",gap:10,alignItems:"start"}}><b style={{color:"#b7f36b"}}>{item.minute}</b><div><b style={{fontSize:13}}>{item.type}</b>{item.description&&<div className="muted" style={{fontSize:11,marginTop:4}}>{item.description}</div>}</div><span style={{fontSize:10,color:item.decision==="Pending review"?"#e3ad71":"#b7f36b"}}>{item.decision}</span></div>)}
+      </div>
+    </div>
+    <div style={{...panel,display:"flex",gap:10,alignItems:"center"}}><AlertTriangle size={18} style={{color:"#e3ad71"}}/><div><b style={{fontSize:13}}>Real-data requirement</b><div className="muted" style={{fontSize:11,marginTop:3}}>3D tracking, player accessories, shirt customisation, camera reconstruction, offside lines and automated event detection need calibrated video, player identity data and a processing engine. The current screen does not invent those results.</div></div></div>
+  </div>;
 }
