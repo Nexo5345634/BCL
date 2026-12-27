@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
+import TrackingStudio from "./tracking-studio";
 import { Activity, AlertTriangle, BarChart3, CalendarDays, Camera, Film, LayoutDashboard, Loader2, RefreshCw, ShieldCheck, UploadCloud, Users, UserRound, Video } from "lucide-react";
 
 type Section = "Overview" | "Matches" | "Teams" | "Players" | "Analysis";
@@ -266,6 +267,7 @@ function MatchStudio({ players, teams, capabilities }: { players: Player[]; team
   const positions = players.slice(0,22).map((p,i) => ({...p, x: 17 + ((i*19)%66), y: 19 + ((i*13)%62)}));
   const ready = capabilities?.player_tracking === "available";
   return <div style={{display:"grid",gap:16}}>
+    <TrackingStudio />
     <div style={{...panel,display:"flex",justifyContent:"space-between",alignItems:"center",gap:12,flexWrap:"wrap"}}>
       <div><div style={{fontSize:11,letterSpacing:1.5,color:"#b7f36b"}}>BCL MATCH INTELLIGENCE</div><h2 style={{fontSize:20,margin:"6px 0 4px"}}>3D Tactical & VAR Studio</h2><div className="muted" style={{fontSize:12}}>Player profiles · pitch views · incident review · match analysis</div></div>
       <span style={{fontSize:11,color:ready?"#b7f36b":"#e3ad71",border:"1px solid #394239",borderRadius:20,padding:"7px 10px"}}>{ready?"LIVE TRACKING CONNECTED":"TRACKING NOT CONNECTED"}</span>
