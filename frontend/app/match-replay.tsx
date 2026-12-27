@@ -1,0 +1,190 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import * as THREE from "three";
+import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+
+type Detection = { class: "player" | "ball"; track_id: number; bbox: number[]; center: number[]; confidence: number; method?: string };
+type Frame = { t: number; width: number; height: number; detections: Detection[] };
+type Tracking = { frames: Frame[]; frames_analysed: number; video_duration_seconds: number; sample_interval_seconds: number; ball_detection_count: number; player_detection_count: number; model: string; frames_truncated: boolean };
+type Incident = { id: string; match_id: string; minute: string; incident_type: string; description: string; decision: string; created_at: string };
+const API = (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/$/, "");
+const panel: React.CSSProperties = { background: "#111512", border: "1px solid #252c27", borderRadius: 13, padding: 15 };
+const button: React.CSSProperties = { background: "#202922", color: "#e9eee9", border: "1px solid #3a493d", borderRadius: 8, padding: "8px 11px", fontSize: 12, cursor: "pointer" };
+const lime: React.CSSProperties = { background: "#b7f36b", color: "#10150d", border: 0, borderRadius: 8, padding: "9px 12px", fontWeight: 800, fontSize: 12, cursor: "pointer" };
+
+function makeNumberTexture(number: number, color: string) {
+  const canvas = document.createElement("canvas"); canvas.width = 128; canvas.height = 128;
+  const ctx = canvas.getContext("2d")!;
+  ctx.clearRect(0, 0, 128, 128); ctx.fillStyle = color; ctx.font = "900 82px Arial"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.fillText(String(number % 100), 64, 67);
+  const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace; return texture;
+}
+function makePlayer(id: number) {
+  const root = new THREE.Group();
+  const lightKit = id % 2 === 0;
+  const shirt = new THREE.MeshStandardMaterial({ color: lightKit ? "#cbd0d2" : "#747c83", roughness: .82, metalness: .05 });
+  const trim = new THREE.MeshStandardMaterial({ color: lightKit ? "#737c82" : "#e3e6e7", roughness: .75 });
+  const skin = new THREE.MeshStandardMaterial({ color: "#b9b8b4", roughness: .9 });
+  const shorts = new THREE.MeshStandardMaterial({ color: "#454b50", roughness: .9 });
+  const boots = new THREE.MeshStandardMaterial({ color: "#202326", roughness: .72 });
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(.92, 1.08, .48), shirt); torso.position.y = 1.85; root.add(torso);
+  const numberMat = new THREE.MeshBasicMaterial({ map: makeNumberTexture(id, lightKit ? "#4a5157" : "#f0f2f2"), transparent: true, side: THREE.DoubleSide, depthWrite: false });
+  const number = new THREE.Mesh(new THREE.PlaneGeometry(.35, .35), numberMat); number.position.set(0, 1.91, .247); root.add(number);
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(.13,.13,.18,8),skin); neck.position.y=2.46; root.add(neck);
+  const head = new THREE.Mesh(new THREE.BoxGeometry(.58,.58,.55),skin); head.position.y=2.82; root.add(head);
+  const hair = new THREE.Mesh(new THREE.BoxGeometry(.6,.15,.57),boots); hair.position.set(0,3.14,0); root.add(hair);
+  const leftArm = new THREE.Group(); leftArm.position.set(-.57,2.25,0); root.add(leftArm);
+  const rightArm = new THREE.Group(); rightArm.position.set(.57,2.25,0); root.add(rightArm);
+  for (const arm of [leftArm,rightArm]) { const upper=new THREE.Mesh(new THREE.BoxGeometry(.25,.65,.28),shirt); upper.position.y=-.29; arm.add(upper); const hand=new THREE.Mesh(new THREE.BoxGeometry(.23,.22,.24),skin); hand.position.y=-.67; arm.add(hand); }
+  const leftLeg = new THREE.Group(); leftLeg.position.set(-.23,1.3,0); root.add(leftLeg);
+  const rightLeg = new THREE.Group(); rightLeg.position.set(.23,1.3,0); root.add(rightLeg);
+  for (const leg of [leftLeg,rightLeg]) { const thigh=new THREE.Mesh(new THREE.BoxGeometry(.34,.67,.37),shorts); thigh.position.y=-.34; leg.add(thigh); const shin=new THREE.Mesh(new THREE.BoxGeometry(.29,.48,.32),trim); shin.position.set(0,-.88,.015); leg.add(shin); const foot=new THREE.Mesh(new THREE.BoxGeometry(.34,.18,.52),boots); foot.position.set(0,-1.16,.1); leg.add(foot); }
+  const shadow = new THREE.Mesh(new THREE.CircleGeometry(.62,20),new THREE.MeshBasicMaterial({color:"#000000",transparent:true,opacity:.25})); shadow.rotation.x=-Math.PI/2; shadow.position.y=.015; root.add(shadow);
+  root.userData = { leftArm,rightArm,leftLeg,rightLeg, torso, number, id };
+  return root;
+}
+
+export default function MatchReplay({ matchId, playbackUrl, homeTeam, awayTeam }: { matchId: string; playbackUrl: string; homeTeam: string; awayTeam: string }) {
+  const mountRef = useRef<HTMLDivElement|null>(null);
+  const videoRef = useRef<HTMLVideoElement|null>(null);
+  const engineRef = useRef<{renderer:THREE.WebGLRenderer;scene:THREE.Scene;camera:THREE.PerspectiveCamera;controls:OrbitControls;players:Map<number,THREE.Group>;ball:THREE.Mesh;trail:THREE.Line;raf:number}|null>(null);
+  const trackingRef = useRef<Tracking|null>(null);
+  const [tracking,setTracking] = useState<Tracking|null>(null);
+  const [error,setError] = useState("");
+  const [time,setTime] = useState(0);
+  const [duration,setDuration] = useState(0);
+  const [playing,setPlaying] = useState(false);
+  const [cameraPreset,setCameraPreset] = useState("Broadcast");
+  const [ballTrail,setBallTrail] = useState(true);
+  const [varOpen,setVarOpen] = useState(false);
+  const [incidentType,setIncidentType] = useState("Goal-line check");
+  const [decision,setDecision] = useState("Pending review");
+  const [notes,setNotes] = useState("");
+  const [incidents,setIncidents] = useState<Incident[]>([]);
+  const [varMessage,setVarMessage] = useState("");
+  const [saving,setSaving] = useState(false);
+
+  useEffect(()=>{ trackingRef.current=tracking; },[tracking]);
+  useEffect(()=>{
+    let alive=true; setError(""); setTracking(null); setTime(0); setDuration(0); setPlaying(false);
+    Promise.all([
+      fetch(API+"/api/matches/"+encodeURIComponent(matchId)+"/tracking").then(async r=>{if(!r.ok)throw new Error("Run AI tracking for this match before opening its 3D replay.");return r.json() as Promise<Tracking>}),
+      fetch(API+"/api/var/incidents?match_id="+encodeURIComponent(matchId)).then(async r=>r.ok?r.json():[])
+    ]).then(([data,items])=>{if(!alive)return;setTracking(data);setDuration(data.video_duration_seconds||0);setIncidents(items);})
+      .catch(e=>{if(alive)setError(e instanceof Error?e.message:"Could not load this match's tracking.");});
+    return()=>{alive=false;};
+  },[matchId]);
+
+  useEffect(()=>{
+    const host=mountRef.current; if(!host)return;
+    const scene=new THREE.Scene(); scene.background=new THREE.Color("#090d0c"); scene.fog=new THREE.Fog("#090d0c",105,230);
+    const camera=new THREE.PerspectiveCamera(43,host.clientWidth/Math.max(1,host.clientHeight),.1,500); camera.position.set(0,55,88);
+    const renderer=new THREE.WebGLRenderer({antialias:true,alpha:false}); renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2)); renderer.setSize(host.clientWidth,host.clientHeight); renderer.shadowMap.enabled=true; renderer.shadowMap.type=THREE.PCFSoftShadowMap; renderer.outputColorSpace=THREE.SRGBColorSpace; renderer.toneMapping=THREE.ACESFilmicToneMapping; renderer.toneMappingExposure=1.15; host.appendChild(renderer.domElement);
+    const controls=new OrbitControls(camera,renderer.domElement); controls.enableDamping=true; controls.target.set(0,0,0); controls.maxPolarAngle=Math.PI*.48; controls.minDistance=22; controls.maxDistance=155;
+    scene.add(new THREE.HemisphereLight("#dce5eb","#26332b",2.0));
+    const key=new THREE.DirectionalLight("#ffffff",3.0); key.position.set(-35,65,25); key.castShadow=true; key.shadow.mapSize.set(2048,2048); scene.add(key);
+    const fill=new THREE.DirectionalLight("#9aa9bb",1.1); fill.position.set(40,35,-45); scene.add(fill);
+    const ground=new THREE.Mesh(new THREE.PlaneGeometry(260,260),new THREE.MeshStandardMaterial({color:"#111714",roughness:1}));ground.rotation.x=-Math.PI/2;ground.position.y=-.15;ground.receiveShadow=true;scene.add(ground);
+    const pitch=new THREE.Mesh(new THREE.PlaneGeometry(68,112),new THREE.MeshStandardMaterial({color:"#34483d",roughness:1}));pitch.rotation.x=-Math.PI/2;pitch.position.y=0;pitch.receiveShadow=true;scene.add(pitch);
+    const lineMat=new THREE.LineBasicMaterial({color:"#dce3df",transparent:true,opacity:.82});
+    const addLine=(pts:THREE.Vector3[])=>{const g=new THREE.BufferGeometry().setFromPoints(pts);scene.add(new THREE.Line(g,lineMat));};
+    const y=0.035; addLine([new THREE.Vector3(-34,y,-56),new THREE.Vector3(34,y,-56),new THREE.Vector3(34,y,56),new THREE.Vector3(-34,y,56),new THREE.Vector3(-34,y,-56)]);
+    addLine([new THREE.Vector3(0,y,-56),new THREE.Vector3(0,y,56)]);
+    const circlePts=Array.from({length:65},(_,i)=>new THREE.Vector3(Math.cos(i/64*Math.PI*2)*9,y,Math.sin(i/64*Math.PI*2)*9));addLine(circlePts);
+    for(const z of [-56,56]){addLine([new THREE.Vector3(-20,y,z),new THREE.Vector3(-20,y,z+(z<0?15:-15)),new THREE.Vector3(20,y,z+(z<0?15:-15)),new THREE.Vector3(20,y,z)]);addLine([new THREE.Vector3(-9,y,z),new THREE.Vector3(-9,y,z+(z<0?5:-5)),new THREE.Vector3(9,y,z+(z<0?5:-5)),new THREE.Vector3(9,y,z)]);}
+    // Simplified stadium seating and floodlight towers give the replay a consistent 3D environment.
+    for(const side of [-1,1])for(let tier=0;tier<4;tier++){const stand=new THREE.Mesh(new THREE.BoxGeometry(17,2.2,120),new THREE.MeshStandardMaterial({color:tier%2?"#30363a":"#252b2f",roughness:.9}));stand.position.set(side*(43+tier*4),2+tier*2.3,0);scene.add(stand);}
+    for(const x of [-1,1])for(const z of [-1,1]){const pole=new THREE.Mesh(new THREE.CylinderGeometry(.18,.25,25,8),new THREE.MeshStandardMaterial({color:"#5b6265",metalness:.4,roughness:.6}));pole.position.set(x*54,12.5,z*65);scene.add(pole);const lamp=new THREE.PointLight("#e9f0f5",28,65,2);lamp.position.set(x*54,25,z*65);scene.add(lamp);}
+    const players=new Map<number,THREE.Group>();
+    const ball=new THREE.Mesh(new THREE.SphereGeometry(.82,24,18),new THREE.MeshStandardMaterial({color:"#f4f5f3",roughness:.28,metalness:.04}));ball.castShadow=true;scene.add(ball);
+    const seamMat=new THREE.MeshBasicMaterial({color:"#6c7376"});for(let i=0;i<3;i++){const seam=new THREE.Mesh(new THREE.TorusGeometry(.83,.018,5,32),seamMat);seam.rotation.set(i*.9,i*1.2,0);ball.add(seam);}
+    const trail=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:"#f5f7f3",transparent:true,opacity:.9}));scene.add(trail);
+    const resize=()=>{if(!host.isConnected)return;camera.aspect=host.clientWidth/Math.max(1,host.clientHeight);camera.updateProjectionMatrix();renderer.setSize(host.clientWidth,host.clientHeight);};
+    const observer=new ResizeObserver(resize);observer.observe(host);
+    const animate=()=>{const raf=requestAnimationFrame(animate);controls.update();renderer.render(scene,camera);engineRef.current!.raf=raf;};
+    const initialRaf=requestAnimationFrame(animate);
+    engineRef.current={renderer,scene,camera,controls,players,ball,trail,raf:initialRaf};
+    return()=>{cancelAnimationFrame(engineRef.current?.raf||initialRaf);observer.disconnect();controls.dispose();renderer.dispose();host.removeChild(renderer.domElement);scene.traverse(o=>{if(o instanceof THREE.Mesh){o.geometry.dispose();const mats=Array.isArray(o.material)?o.material:[o.material];mats.forEach(m=>{if("map" in m && m.map)m.map.dispose();m.dispose();});}});engineRef.current=null;};
+  },[matchId]);
+
+  useEffect(()=>{
+    const engine=engineRef.current; if(!engine||!tracking)return;
+    const ids=new Set<number>();tracking.frames.forEach(f=>f.detections.forEach(d=>{if(d.class==="player")ids.add(d.track_id);}));
+    ids.forEach(id=>{if(!engine.players.has(id)){const model=makePlayer(id);model.traverse(o=>{if(o instanceof THREE.Mesh){o.castShadow=true;o.receiveShadow=true;}});engine.players.set(id,model);engine.scene.add(model);}});
+  },[tracking]);
+
+  useEffect(()=>{
+    const engine=engineRef.current; if(!engine||!tracking)return;
+    const frames=tracking.frames; if(!frames.length)return;
+    let index=frames.findIndex(f=>f.t>=time);if(index<0)index=frames.length-1;
+    const current=frames[index]; const visible=new Set<number>();
+    current.detections.filter(d=>d.class==="player").forEach(d=>{
+      visible.add(d.track_id);const model=engine.players.get(d.track_id);if(!model)return;
+      const x=(d.center[0]/Math.max(1,current.width)-.5)*66;
+      const z=(d.center[1]/Math.max(1,current.height)-.5)*104;
+      model.position.set(x,0,z);
+      // Estimate facing from adjacent observations of this same visual track.
+      const later=frames.slice(index+1).find(f=>f.detections.some(v=>v.class==="player"&&v.track_id===d.track_id));
+      const earlier=frames.slice(0,index).reverse().find(f=>f.detections.some(v=>v.class==="player"&&v.track_id===d.track_id));
+      if(later&&earlier){const a=earlier.detections.find(v=>v.class==="player"&&v.track_id===d.track_id)!;const b=later.detections.find(v=>v.class==="player"&&v.track_id===d.track_id)!;const dx=b.center[0]-a.center[0],dz=b.center[1]-a.center[1];if(Math.hypot(dx,dz)>2)model.rotation.y=Math.atan2(dx,dz);}
+      const phase=time*8+d.track_id*1.7;const u=model.userData;
+      u.leftArm.rotation.x=Math.sin(phase)*.52;u.rightArm.rotation.x=-Math.sin(phase)*.52;
+      u.leftLeg.rotation.x=-Math.sin(phase)*.62;u.rightLeg.rotation.x=Math.sin(phase)*.62;
+      model.position.y=Math.abs(Math.sin(phase*2))*.035;
+    });
+    engine.players.forEach((model,id)=>{model.visible=visible.has(id);});
+    const found=current.detections.find(d=>d.class==="ball");
+    if(found){engine.ball.visible=true;engine.ball.position.set((found.center[0]/Math.max(1,current.width)-.5)*66,.86,(found.center[1]/Math.max(1,current.height)-.5)*104);engine.ball.rotation.set(time*2.2,time*3.1,time*1.6);}
+    else engine.ball.visible=false;
+    if(ballTrail){const points=frames.slice(0,index+1).flatMap(f=>f.detections.filter(d=>d.class==="ball").map(d=>new THREE.Vector3((d.center[0]/Math.max(1,f.width)-.5)*66,.88,(d.center[1]/Math.max(1,f.height)-.5)*104))).slice(-90);engine.trail.visible=points.length>1;if(points.length>1){engine.trail.geometry.dispose();engine.trail.geometry=new THREE.BufferGeometry().setFromPoints(points);}}
+    else engine.trail.visible=false;
+  },[tracking,time,ballTrail]);
+
+  useEffect(()=>{const v=videoRef.current;if(!v)return;if(playing)v.play().catch(()=>setPlaying(false));else v.pause();},[playing,playbackUrl]);
+  useEffect(()=>{const v=videoRef.current;if(v&&Math.abs(v.currentTime-time)>.22)v.currentTime=time;},[time]);
+  useEffect(()=>{if(!playing)return;let raf=0;const tick=()=>{const v=videoRef.current;if(v){setTime(v.currentTime);if(v.ended)setPlaying(false);}raf=requestAnimationFrame(tick);};raf=requestAnimationFrame(tick);return()=>cancelAnimationFrame(raf);},[playing]);
+  const seek=useCallback((t:number)=>{const v=videoRef.current;const next=Math.max(0,Math.min(duration||Number.MAX_SAFE_INTEGER,t));if(v)v.currentTime=next;setTime(next);},[duration]);
+  const setPreset=(preset:string)=>{setCameraPreset(preset);const e=engineRef.current;if(!e)return;const positions:Record<string,[number,number,number]>={"Broadcast":[0,54,82],"Tactical overhead":[0,118,8],"Touchline":[72,28,8],"Behind goal":[0,25,92]};const p=positions[preset]||positions.Broadcast;e.camera.position.set(...p);e.controls.target.set(0,0,0);e.controls.update();};
+  const stamp=(s:number)=>Math.floor(s/60)+":"+String(Math.floor(s%60)).padStart(2,"0");
+  const saveIncident=async()=>{setSaving(true);setVarMessage("");try{const res=await fetch(API+"/api/var/incidents",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({match_id:matchId,minute:stamp(time),incident_type:incidentType,description:notes.trim()||"Reviewed using this match's original video and synchronised 3D replay at "+stamp(time)+".",decision})});if(!res.ok)throw new Error((await res.json().catch(()=>({}))).detail||"Could not save VAR review.");const item=await res.json();setIncidents(old=>[item,...old]);setNotes("");setDecision("Pending review");setVarMessage("Saved against this match and timestamp.");}catch(e){setVarMessage(e instanceof Error?e.message:"Could not save review.");}finally{setSaving(false);}};
+  return <div style={{display:"grid",gap:13,marginTop:16}}>
+    <div style={{...panel,display:"flex",justifyContent:"space-between",gap:12,alignItems:"center",flexWrap:"wrap"}}>
+      <div><div style={{fontSize:10,letterSpacing:1.8,color:"#b7f36b"}}>MATCH-LINKED REPLAY</div><b style={{fontSize:16}}>{homeTeam} vs {awayTeam} · 3D Reconstruction</b><div style={{fontSize:11,color:"#929b94",marginTop:4}}>Same match ID, original uploaded footage and video timestamp.</div></div>
+      <span style={{fontSize:10,color:tracking?"#b7f36b":"#e3ad71"}}>{tracking?"TRACKING DATA LOADED":"WAITING FOR TRACKING"}</span>
+    </div>
+    {error&&<div role="alert" style={{...panel,color:"#ffb4a9"}}>{error}</div>}
+    <div style={{display:"grid",gridTemplateColumns:"minmax(0,1.2fr) minmax(0,1fr)",gap:12,alignItems:"start"}}>
+      <div style={panel}>
+        <div style={{display:"flex",justifyContent:"space-between",gap:8,flexWrap:"wrap",alignItems:"center",marginBottom:9}}><b style={{fontSize:12}}>ORIGINAL MATCH VIDEO</b><span style={{fontSize:10,color:"#929b94"}}>Source footage</span></div>
+        <video ref={videoRef} key={playbackUrl} src={playbackUrl} controls playsInline preload="metadata" onLoadedMetadata={e=>{setDuration(e.currentTarget.duration||duration);}} onPlay={()=>setPlaying(true)} onPause={()=>setPlaying(false)} onSeeked={e=>setTime(e.currentTarget.currentTime)} style={{width:"100%",aspectRatio:"16/9",background:"#000",borderRadius:9,display:"block"}}/>
+      </div>
+      <div style={panel}>
+        <div style={{display:"flex",justifyContent:"space-between",gap:8,alignItems:"center",flexWrap:"wrap",marginBottom:9}}><b style={{fontSize:12}}>ANIMATED 3D REPLAY</b><span style={{fontSize:10,color:"#929b94"}}>Synchronized view</span></div>
+        <div ref={mountRef} style={{width:"100%",height:310,borderRadius:9,overflow:"hidden",background:"#090d0c",border:"1px solid #303a32"}}/>
+        <div style={{display:"flex",gap:6,flexWrap:"wrap",marginTop:9}}>{["Broadcast","Tactical overhead","Touchline","Behind goal"].map(p=><button key={p} onClick={()=>setPreset(p)} style={{...button,borderColor:cameraPreset===p?"#b7f36b":"#3a493d",color:cameraPreset===p?"#b7f36b":"#e9eee9"}}>{p}</button>)}</div>
+        <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap",marginTop:9}}><button style={lime} onClick={()=>setPlaying(v=>!v)}>{playing?"Pause":"Play"}</button><button style={button} onClick={()=>seek(time-3)}>−3s</button><button style={button} onClick={()=>seek(time+3)}>+3s</button><label style={{fontSize:11,color:"#c4ccc5",display:"flex",gap:5,alignItems:"center"}}><input type="checkbox" checked={ballTrail} onChange={e=>setBallTrail(e.target.checked)}/> Ball trail</label></div>
+        <input aria-label="Synchronized match timeline" type="range" min="0" max={Math.max(1,duration)} step=".04" value={Math.min(time,duration||1)} onChange={e=>seek(Number(e.target.value))} style={{width:"100%",marginTop:11,accentColor:"#b7f36b"}}/>
+        <div style={{display:"flex",justifyContent:"space-between",fontSize:10,color:"#929b94"}}><span>{stamp(time)}</span><span>{stamp(duration)}</span></div>
+      </div>
+    </div>
+    {tracking&&<div style={{...panel,display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(130px,1fr))",gap:10}}>
+      {[["Visual player detections",tracking.player_detection_count],["Ball detections",tracking.ball_detection_count],["Frames analysed",tracking.frames_analysed],["Sample interval",(tracking.sample_interval_seconds||0)+"s"]].map(([k,v])=><div key={String(k)}><div style={{fontSize:10,color:"#929b94"}}>{k}</div><b style={{fontSize:20}}>{v}</b></div>)}
+      <div style={{gridColumn:"1/-1",fontSize:10,color:"#929b94"}}>Character positions and facing are estimated from anonymous image-space tracks. Limb cycles are animated for visualisation; they are not motion-captured actions. {tracking.ball_detection_count===0?"No ball detections exist for this match, so the 3D ball cannot follow the footage yet.": "The ball position and trail use detected ball coordinates."} {tracking.frames_truncated?"Tracking reached its configured frame limit.":""}</div>
+    </div>}
+    <div style={panel}>
+      <div style={{display:"flex",justifyContent:"space-between",gap:10,alignItems:"center",flexWrap:"wrap"}}><div><b style={{fontSize:13,color:"#b7f36b"}}>VAR REVIEW · THIS MATCH ONLY</b><div style={{fontSize:11,color:"#929b94",marginTop:4}}>The review is saved with this match ID and the current synchronized video timestamp.</div></div><button style={button} onClick={()=>setVarOpen(v=>!v)}>{varOpen?"Close VAR":"Open VAR review"}</button></div>
+      {varOpen&&<div style={{display:"grid",gap:9,marginTop:12}}>
+        <div style={{fontSize:11,color:"#e4e9e4"}}>Review time: <b>{stamp(time)}</b> · <button style={button} onClick={()=>seek(time)}>Go to selected frame</button></div>
+        <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(160px,1fr))",gap:8}}>
+          <select value={incidentType} onChange={e=>setIncidentType(e.target.value)} style={{background:"#0b0f0c",color:"#eee",border:"1px solid #303a32",borderRadius:7,padding:9}}>{["Goal-line check","Possible foul","Penalty check","Handball check","Offside check","Red-card review","Other incident"].map(x=><option key={x}>{x}</option>)}</select>
+          <select value={decision} onChange={e=>setDecision(e.target.value)} style={{background:"#0b0f0c",color:"#eee",border:"1px solid #303a32",borderRadius:7,padding:9}}>{["Pending review","Goal — whole ball crossed","No goal — ball did not cross","Inconclusive — angle insufficient","Decision stands","Decision overturned"].map(x=><option key={x}>{x}</option>)}</select>
+        </div>
+        <textarea value={notes} onChange={e=>setNotes(e.target.value)} rows={2} placeholder="Review notes and what can be seen in this footage…" style={{background:"#0b0f0c",color:"#eee",border:"1px solid #303a32",borderRadius:7,padding:10,resize:"vertical"}}/>
+        <button disabled={saving} style={lime} onClick={saveIncident}>{saving?"Saving…":"Save review at "+stamp(time)}</button>
+        {varMessage&&<div style={{fontSize:11,color:varMessage.startsWith("Saved")?"#b7f36b":"#ffb4a9"}}>{varMessage}</div>}
+        <div style={{display:"grid",gap:7}}>{incidents.map(i=><div key={i.id} style={{borderTop:"1px solid #252c27",paddingTop:9,display:"grid",gridTemplateColumns:"52px minmax(0,1fr)",gap:8,fontSize:11}}><b style={{color:"#b7f36b"}}>{i.minute}</b><div><b>{i.incident_type}</b><div style={{color:"#929b94",marginTop:3}}>{i.decision} · {i.description}</div><button style={{...button,marginTop:6}} onClick={()=>{const parts=i.minute.split(":").map(Number);seek((parts[0]||0)*60+(parts[1]||0));}}>Open this incident</button></div></div>)}</div>
+      </div>}
+    </div>
+  </div>;
+}
