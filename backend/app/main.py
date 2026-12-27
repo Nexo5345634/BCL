@@ -83,6 +83,18 @@ def ensure_schema():
             )
         """))
 
+        conn.execute(text("""
+            CREATE TABLE IF NOT EXISTS var_incidents (
+                id UUID PRIMARY KEY,
+                match_id UUID REFERENCES matches(id) ON DELETE CASCADE,
+                minute TEXT NOT NULL,
+                incident_type TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                decision TEXT NOT NULL DEFAULT 'Pending review',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """))
+
 
 @app.on_event("startup")
 def startup():
@@ -126,6 +138,24 @@ class PlayerOut(BaseModel):
     position: Optional[str] = None
     shirt_number: Optional[int] = None
     created_at: datetime
+
+class VarIncidentCreate(BaseModel):
+    match_id: Optional[str] = None
+    minute: str = Field(min_length=1, max_length=20)
+    incident_type: str = Field(min_length=1, max_length=80)
+    description: str = Field(default="", max_length=4000)
+    decision: str = Field(default="Pending review", max_length=80)
+
+
+class VarIncidentOut(BaseModel):
+    id: str
+    match_id: Optional[str] = None
+    minute: str
+    incident_type: str
+    description: str
+    decision: str
+    created_at: datetime
+
 
 
 def require_database():
@@ -295,6 +325,51 @@ def create_player(player: PlayerCreate):
             "id": str(uuid.uuid4()), "name": name, "team_id": team_id,
             "position": player.position.strip() if player.position else None,
             "shirt_number": player.shirt_number,
+        }).mappings().one()
+    return dict(row)
+
+
+@app.get("/api/var/incidents", response_model=list[VarIncidentOut])
+def list_var_incidents(match_id: Optional[str] = None):
+    require_database()
+    params = {}
+    where = ""
+    if match_id:
+        try:
+            params["match_id"] = str(uuid.UUID(match_id))
+        except ValueError as exc:
+            raise HTTPException(422, "Invalid match ID.") from exc
+        where = "WHERE match_id = :match_id"
+    with engine.connect() as conn:
+        rows = conn.execute(text(f"""
+            SELECT id::text, match_id::text, minute, incident_type, description, decision, created_at
+            FROM var_incidents {where} ORDER BY created_at DESC LIMIT 500
+        """), params).mappings().all()
+    return [dict(row) for row in rows]
+
+
+@app.post("/api/var/incidents", response_model=VarIncidentOut, status_code=201)
+def create_var_incident(item: VarIncidentCreate):
+    require_database()
+    match_id = None
+    if item.match_id:
+        try:
+            match_id = str(uuid.UUID(item.match_id))
+        except ValueError as exc:
+            raise HTTPException(422, "Invalid match ID.") from exc
+        with engine.connect() as conn:
+            exists = conn.execute(text("SELECT 1 FROM matches WHERE id = :id"), {"id": match_id}).first()
+        if not exists:
+            raise HTTPException(404, "Match not found.")
+    with engine.begin() as conn:
+        row = conn.execute(text("""
+            INSERT INTO var_incidents (id, match_id, minute, incident_type, description, decision)
+            VALUES (:id, :match_id, :minute, :incident_type, :description, :decision)
+            RETURNING id::text, match_id::text, minute, incident_type, description, decision, created_at
+        """), {
+            "id": str(uuid.uuid4()), "match_id": match_id, "minute": item.minute.strip(),
+            "incident_type": item.incident_type.strip(), "description": item.description.strip(),
+            "decision": item.decision.strip(),
         }).mappings().one()
     return dict(row)
 
