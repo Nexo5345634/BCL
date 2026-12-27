@@ -8,6 +8,7 @@ type Match = { id: string; title: string; home_team: string; away_team: string; 
 type Team = { id: string; name: string; short_name: string | null; created_at: string };
 type Player = { id: string; name: string; team_id: string | null; position: string | null; shirt_number: number | null; created_at: string };
 type Capabilities = { video_upload: boolean; private_storage: boolean; computer_vision_worker: boolean; player_tracking: string; ball_tracking: string; event_detection: string; note: string };
+type Playback = { url: string; expires_in: number };
 
 const API = (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/$/, "");
 const navItems: { label: Section; icon: typeof LayoutDashboard }[] = [
@@ -21,6 +22,9 @@ const button: React.CSSProperties = { background: "#b7f36b", color: "#10150d", b
 export default function Home() {
   const [section, setSection] = useState<Section>("Overview");
   const [matches, setMatches] = useState<Match[]>([]);
+  const [selectedMatch, setSelectedMatch] = useState<Match | null>(null);
+  const [playbackUrl, setPlaybackUrl] = useState("");
+  const [playbackLoading, setPlaybackLoading] = useState(false);
   const [teams, setTeams] = useState<Team[]>([]);
   const [players, setPlayers] = useState<Player[]>([]);
   const [capabilities, setCapabilities] = useState<Capabilities | null>(null);
@@ -64,6 +68,16 @@ export default function Home() {
     setLoading(false);
   }
   useEffect(() => { refreshAll(); }, []);
+
+  async function openMatchReview(match: Match) {
+    setSelectedMatch(match); setPlaybackUrl(""); setPlaybackLoading(true); setError(""); setNotice("");
+    try {
+      const playback = await api(`/api/matches/${encodeURIComponent(match.id)}/playback`) as Playback;
+      setPlaybackUrl(playback.url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not open this match.");
+    } finally { setPlaybackLoading(false); }
+  }
 
   async function submitMatch(e: FormEvent) {
     e.preventDefault();
@@ -130,7 +144,17 @@ export default function Home() {
       </>}
 
       {section === "Matches" && <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1.2fr) minmax(280px,.8fr)", gap: 16, alignItems: "start" }}>
-        <div style={panel}><h2 style={{ fontSize: 17, margin: "0 0 16px" }}>Match library</h2>{matches.length === 0 ? <Empty icon={Film} title="No matches yet" detail="Your uploaded fixtures will appear here." /> : matches.map(m => <div key={m.id} style={{ borderTop: "1px solid #252c27", padding: "15px 0" }}><b>{m.home_team} vs {m.away_team}</b><div className="muted" style={{ fontSize: 12, marginTop: 5 }}>{m.title} · {new Date(m.created_at).toLocaleDateString()}</div><span className="accent" style={{ fontSize: 11 }}>{m.status.toUpperCase()}</span></div>)}</div>
+        <div style={{ display: "grid", gap: 16 }}>
+          {selectedMatch && <div style={panel}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, marginBottom: 12 }}>
+              <div><h2 style={{ fontSize: 17, margin: 0 }}>Match review</h2><div className="muted" style={{ fontSize: 12, marginTop: 4 }}>{selectedMatch.home_team} vs {selectedMatch.away_team} · {selectedMatch.title}</div></div>
+              <button type="button" onClick={() => { setSelectedMatch(null); setPlaybackUrl(""); }} style={{ ...button, background: "#252c27", color: "#e4e9e4" }}>Close</button>
+            </div>
+            {playbackLoading ? <div className="muted" style={{ padding: 24, textAlign: "center" }}><Loader2 size={18} /> Preparing secure playback…</div> : playbackUrl ? <video key={playbackUrl} src={playbackUrl} controls playsInline preload="metadata" style={{ width: "100%", maxHeight: "70vh", background: "#050706", borderRadius: 10 }} /> : <div className="muted" style={{ fontSize: 12 }}>Playback could not be prepared. Try opening the match again.</div>}
+            <div className="muted" style={{ fontSize: 11, marginTop: 9 }}>Secure playback link expires after one hour. Reopen the match to generate a fresh link.</div>
+          </div>}
+          <div style={panel}><h2 style={{ fontSize: 17, margin: "0 0 16px" }}>Match library</h2>{matches.length === 0 ? <Empty icon={Film} title="No matches yet" detail="Your uploaded fixtures will appear here." /> : matches.map(m => <div key={m.id} style={{ borderTop: "1px solid #252c27", padding: "15px 0", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}><div><b>{m.home_team} vs {m.away_team}</b><div className="muted" style={{ fontSize: 12, marginTop: 5 }}>{m.title} · {new Date(m.created_at).toLocaleDateString()}</div><span className="accent" style={{ fontSize: 11 }}>{m.status.toUpperCase()}</span></div><button type="button" onClick={() => openMatchReview(m)} style={{ ...button, whiteSpace: "nowrap" }}>Review match</button></div>)}</div>
+        </div>
         <form onSubmit={submitMatch} style={{ ...panel, display: "grid", gap: 12 }}><div><h2 style={{ fontSize: 17, margin: "0 0 5px" }}>Upload match footage</h2><p className="muted" style={{ fontSize: 12, margin: 0 }}>MP4, MOV, M4V or AVI. Private storage must be configured.</p></div>
           <input required value={title} onChange={e => setTitle(e.target.value)} placeholder="Match title" style={field} />
           <input required value={home} onChange={e => setHome(e.target.value)} placeholder="Home team" style={field} />
